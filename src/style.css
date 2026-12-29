@@ -53,3 +53,28 @@ nav button[aria-current] { color: var(--main); font-weight: 700; box-shadow: ins
 .back { text-align: center; }
 .syncbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; color: var(--soft); }
 .toast { position: fixed; left: 16px; right: 16px; bottom: 76px; max-width: 608px; margin: 0 auto; padding: 12px 16px; border-radius: 8px; background: var(--text); color: var(--bg); }
+.under { display: block; margin: 0; }
+.end { text-align: right; }
+.chart { display: block; max-width: 100%; height: auto; }
+.chart text { fill: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.chart .bar { fill: var(--main); }
+.chart .partial { fill-opacity: .45; }
+.chart .plan { fill: none; stroke: var(--soft); stroke-width: 2; stroke-dasharray: 5 4; }
+.chart .halo { fill: none; stroke: var(--card); stroke-width: 5; }
+.chart .trend { fill: none; stroke: var(--main); stroke-width: 2; stroke-linejoin: round; }
+.dot { fill: var(--main); stroke: var(--card); stroke-width: 2; paint-order: stroke; }
+.hit { fill: transparent; outline: none; }
+.hit:hover, .hit:focus-visible { fill: var(--text); fill-opacity: .08; }
+.readout { min-height: 1.45em; }
+.legend { display: flex; align-items: center; gap: 6px; color: var(--soft); font-size: .92rem; }
+.key { width: 18px; height: 0; border-top: 2px solid var(--main); }
+.key.bar { width: 10px; height: 10px; border: 0; border-radius: 2px; background: var(--main); }
+.key.plan { border-top: 2px dashed var(--soft); margin-left: 10px; }
+summary { cursor: pointer; padding: 10px 0; color: var(--main); }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 6px 0; border-top: 1px solid var(--line); }
+th:first-child, td:first-child { text-align: left; }
+.weigh { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: end; border-top: 1px solid var(--line); margin-top: 8px; }
+.weigh label { flex: 1 1 130px; }
+.weigh button { flex: 1 1 100%; margin-top: 12px; }

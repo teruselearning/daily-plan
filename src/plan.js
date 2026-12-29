@@ -192,33 +192,43 @@ const apply = {
   },
 };
 
-/** ticks: Map of "date|item" to "done", "fail" or "pain". Unticked items change nothing. */
+/** Changes that happen at the start of a day, before its targets are worked out. */
+function startDay(st, s, d) {
+  // After a break of 10 days, ease back in.
+  if (st.lastStrength && daysBetween(st.lastStrength, d) === 10) {
+    for (const b of Object.values(st.body)) Object.assign(b, { level: Math.max(0, b.level - 2), wins: 0 });
+    for (const load of Object.values(st.loads)) load.step = 0;
+  }
+  if (s.spinReset === d) Object.assign(st.spin, { min: 5, pains: 0, pausedUntil: null });
+}
+
+/** Apply a day's results. resultOf(id) gives "done", "fail", "pain" or nothing. */
+function finishDay(st, s, d, resultOf) {
+  let trained = false;
+  const lifts = [];
+  for (const item of itemsFor(st, s, d)) {
+    const result = resultOf(item.id);
+    if (!result) continue;
+    if (item.group === 'spin') apply.spin(st.spin, result, d);
+    else if (item.group === 'stand') apply.stand(st.stand, result);
+    else {
+      trained = true;
+      if (BODYWEIGHT.includes(item.id)) apply.body(st.body[item.id], item.id, result);
+      else lifts.push({ id: item.id, reps: item.reps, result });
+    }
+  }
+  if (lifts.length) apply.dumbbells(st, lifts);
+  if (trained) { st.session++; st.lastStrength = d; }
+}
+
+/** ticks: Map of "date|item" to a result. Unticked items change nothing. */
 export function stateOn(s, ticks, date) {
   const st = initialState();
   for (let d = s.startDate; d < date; d = addDays(d, 1)) {
-    // After a break of 10 days, ease back in.
-    if (st.lastStrength && daysBetween(st.lastStrength, d) === 10) {
-      for (const b of Object.values(st.body)) Object.assign(b, { level: Math.max(0, b.level - 2), wins: 0 });
-      for (const load of Object.values(st.loads)) load.step = 0;
-    }
-    if (s.spinReset === d) Object.assign(st.spin, { min: 5, pains: 0, pausedUntil: null });
-    let trained = false;
-    const lifts = [];
-    for (const item of itemsFor(st, s, d)) {
-      const result = ticks.get(`${d}|${item.id}`);
-      if (!result) continue;
-      if (item.group === 'spin') apply.spin(st.spin, result, d);
-      else if (item.group === 'stand') apply.stand(st.stand, result);
-      else {
-        trained = true;
-        if (BODYWEIGHT.includes(item.id)) apply.body(st.body[item.id], item.id, result);
-        else lifts.push({ id: item.id, reps: item.reps, result });
-      }
-    }
-    if (lifts.length) apply.dumbbells(st, lifts);
-    if (trained) { st.session++; st.lastStrength = d; }
+    startDay(st, s, d);
+    finishDay(st, s, d, (id) => ticks.get(`${d}|${id}`));
   }
-  if (s.spinReset === date) Object.assign(st.spin, { min: 5, pains: 0, pausedUntil: null });
+  startDay(st, s, date);
   return st;
 }
 
@@ -258,8 +268,40 @@ export function weekProgress(s, ticks, date) {
  */
 export function lookAhead(s, ticks, today, date) {
   const out = new Map(ticks);
+  const st = stateOn(s, ticks, today);
   for (let d = today; d < date; d = addDays(d, 1)) {
-    for (const { id } of itemsFor(stateOn(s, out, d), s, d)) if (!out.get(`${d}|${id}`)) out.set(`${d}|${id}`, 'done');
+    if (d !== today) startDay(st, s, d);
+    finishDay(st, s, d, (id) => {
+      const key = `${d}|${id}`;
+      if (!out.get(key)) out.set(key, 'done');
+      return out.get(key);
+    });
   }
   return out;
+}
+
+/**
+ * The next milestone for each activity and the day its target first gets there, if
+ * everything from today is completed. date is null when it is already reached or switched off.
+ */
+export function milestones(s, ticks, today) {
+  const st = stateOn(s, ticks, today);
+  const list = BODYWEIGHT.map((id) => {
+    const { sets, reps } = ladder(st.body[id].level);
+    const next = [3, 5, 8, 10, 15, 20].find((r) => r > reps);
+    return { id, now: `${sets} × ${reps}`, next: next && `3 × ${next}`, met: () => ladder(st.body[id].level).reps >= next };
+  });
+  const off = st.spin.pains >= 2;
+  list.push({ id: 'spin', off, now: `${st.spin.min} minutes`, next: !off && st.spin.min < 20 ? '20 minutes' : undefined, met: () => st.spin.min >= 20 });
+  const hours = Math.floor(st.stand.min / 60) + 1;
+  list.push({ id: 'stand', now: `${st.stand.min} minutes`, next: hours <= 3 ? `${hours * 60} minutes` : undefined, met: () => st.stand.min >= hours * 60 });
+
+  const waiting = new Set(list.filter((m) => m.next));
+  for (let d = today, n = 0; waiting.size && n < 500; d = addDays(d, 1), n++) {
+    if (n) startDay(st, s, d);
+    const planned = itemsFor(st, s, d);
+    for (const m of waiting) if (planned.some((i) => i.id === m.id) && m.met()) { m.date = d; waiting.delete(m); }
+    finishDay(st, s, d, (id) => ticks.get(`${d}|${id}`) || 'done');
+  }
+  return list.map(({ id, off: isOff = false, now, next = null, date = null }) => ({ id, off: isOff, now, next, date }));
 }

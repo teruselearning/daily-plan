@@ -1,6 +1,7 @@
 import './style.css';
 import { EXERCISES, BODYWEIGHT } from './exercises.js';
-import { planFor, calories, weekTarget, weekProgress, lookAhead, addDays, addMonths, daysBetween } from './plan.js';
+import { planFor, calories, weekTarget, weekProgress, lookAhead, milestones, addDays, addMonths, daysBetween } from './plan.js';
+import { calorieChart, weightChart, chartDays } from './charts.js';
 import * as store from './store.js';
 import * as drive from './drive.js';
 import { estimateMeal, MODELS } from './estimate.js';
@@ -27,7 +28,7 @@ async function refresh({ background = false } = {}) {
   settings = s.startDate ? s : null;
   ticks = new Map(data.ticks.map((r) => [`${r.date}|${r.item}`, r.result]));
   data.food = data.food.filter((f) => !f.deleted);
-  data.weight = data.weight.map((w) => ({ date: w.date, kg: Number(w.kg) }));
+  data.weight = data.weight.filter((w) => w.kg).map((w) => ({ date: w.date, kg: Number(w.kg) }));
   // Don't redraw under someone who is typing or watching a video; the next tap will.
   if (background && settings && (ui.draft || ui.busy || ui.video || /INPUT|SELECT/.test(document.activeElement?.tagName)
     || [...app.querySelectorAll('[data-form=food] input')].some((i) => i.value))) return;
@@ -185,7 +186,8 @@ function weighForm() {
   const w = data.weight.find((x) => x.date === ui.date);
   return `<section><h2>Weekly weigh-in</h2><article class="card"><form data-form="weight">
     <p class="tip">Optional, once a week before breakfast. This week’s target is ${kg(weekTarget(settings, data.weight, ui.date).kg)}. Next week’s target and your calorie goal adjust to what you enter.</p>
-    <label>Weight in kg <input name="kg" type="number" step="0.1" min="35" max="250" required value="${w ? w.kg : ''}"></label>
+    <input type="hidden" name="date" value="${ui.date}">
+    <label>Weight in kg <input name="kg" type="number" step="0.1" min="35" max="250" inputmode="decimal" required value="${w ? w.kg : ''}"></label>
     <div class="buttons"><button class="primary">${w ? 'Update' : 'Save'}</button></div></form></article></section>`;
 }
 
@@ -194,7 +196,6 @@ function goalsScreen() {
   const cal = calories(settings, data.weight, now);
   const last = [...data.weight].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   const week = weekProgress(settings, ticks, now);
-  const st = planFor(settings, ticks, now).state;
   const month = weekTarget(settings, data.weight, addDays(now, 28));
   const names = { strength: 'Strength exercises', spin: 'Easy spins', stand: 'Standing days' };
   const nextDay = planFor(settings, ticks, now).nextStrength;
@@ -209,6 +210,8 @@ function goalsScreen() {
     ${cal.onTime ? '' : '<p class="note">To keep eating enough, your calories can’t go low enough to hit that date. Give yourself longer by moving the goal date in Settings.</p>'}
     ${cal.goalRaised ? `<p class="note">${kg(settings.goalKg)} would be underweight for your height (BMI below 18.5), so the plan stops at ${kg(cal.goalKg)}.</p>` : ''}
   </article></section>
+  ${weightSection()}
+  ${caloriesSection()}
   <section><h2>This week</h2><article class="card">
     ${Object.entries(names).filter(([g]) => week[g]).map(([g, n]) => `<div class="goal"><div class="row"><span>${n}</span><b>${week[g].done} of ${week[g].total}</b></div><progress max="${week[g].total}" value="${week[g].done}" aria-label="${n}"></progress></div>`).join('') || '<p>Nothing planned.</p>'}
   </article></section>
@@ -217,10 +220,47 @@ function goalsScreen() {
     ${upcoming.items.filter((i) => i.group === 'strength').map((i) => `<div class="meal"><span>${esc(EXERCISES[i.id].name)}</span><b>${esc(i.target)}</b></div>`).join('')}
     <p class="tip">Targets go up when you tap Done and come down when you tap Failed. Skipped days change nothing.</p>
   </article></section>
-  <section><h2>Building towards</h2><article class="card">
-    ${BODYWEIGHT.map((id) => { const goal = Math.ceil((st.body[id].level + 4) / 3); const reps = [1, 3, 5, 8, 10, 15, 20].find((r) => r >= Math.max(3, goal)) ?? 20; return `<div class="meal"><span>${EXERCISES[id].name}</span><b>3 × ${reps}</b></div>`; }).join('')}
-    <div class="meal"><span>Easy spin</span><b>${st.spin.pains >= 2 ? 'Off' : '20 minutes'}</b></div>
-    <div class="meal"><span>Standing</span><b>${Math.min(180, Math.floor(st.stand.min / 60 + 1) * 60)} minutes a day</b></div>
+  <section><h2>Next milestones</h2><article class="card">
+    ${milestones(settings, ticks, now).map((m) => `<div class="meal"><span>${m.id === 'spin' ? 'Easy spin' : m.id === 'stand' ? 'Standing' : EXERCISES[m.id].name}<small class="under">${m.off ? 'Switched off because of knee pain' : `Now ${m.now}`}</small></span>${m.off ? '' : m.next ? `<span class="end"><b>${m.next}</b><small class="under">${m.date ? `about ${short(m.date)}` : 'more than a year away'}</small></span>` : '<b>Top target reached</b>'}</div>`).join('')}
+    <p class="tip">Expected dates assume you complete everything from today. They move back when you fail or skip something.</p>
+  </article></section>`;
+}
+
+const chartWidth = () => Math.min(640, document.documentElement.clientWidth) - 66;
+
+function caloriesSection() {
+  const now = today(), eaten = new Map();
+  for (const f of data.food) eaten.set(f.date, (eaten.get(f.date) ?? 0) + Number(f.kcal));
+  const days = chartDays(settings.startDate, now).map((date) => ({ date, kcal: eaten.get(date) ?? null, goal: calories(settings, data.weight, date).target }));
+  const full = days.filter((d) => d.kcal != null && d.date < now);
+  const average = full.length ? Math.round(full.reduce((n, d) => n + d.kcal, 0) / full.length) : null;
+  const summary = average ? `Average ${average} kcal over ${full.length} full ${full.length === 1 ? 'day' : 'days'} logged.` : 'Your daily totals appear here as you log meals.';
+  return `<section><h2>Calories eaten</h2><article class="card">
+    <p class="readout" aria-live="polite">${summary}</p>
+    ${calorieChart(days, now, chartWidth(), short)}
+    <p class="legend"><span class="key bar"></span>Eaten <span class="key plan"></span>Daily goal</p>
+    <details><summary>Show as a table</summary><table><tr><th>Day</th><th>Eaten</th><th>Goal</th></tr>${days.filter((d) => d.date <= now).reverse().map((d) => `<tr><td>${short(d.date)}</td><td>${d.kcal ?? 'Not logged'}</td><td>${d.goal}</td></tr>`).join('')}</table></details>
+  </article></section>`;
+}
+
+function weightSection() {
+  const readings = data.weight.filter((w) => w.date >= settings.startDate).sort((a, b) => a.date.localeCompare(b.date));
+  const start = { date: settings.startDate, kg: settings.startKg };
+  const points = readings[0]?.date === start.date ? readings : [start, ...readings];
+  const plan = { start: settings.startDate, end: settings.goalDate, from: settings.startKg, to: calories(settings, data.weight, today()).goalKg };
+  const last = points.at(-1), change = last.kg - settings.startKg;
+  const summary = readings.length ? `${kg(last.kg)} on ${short(last.date)}${Math.abs(change) >= 0.05 ? `, ${kg(Math.abs(change))} ${change < 0 ? 'down' : 'up'} since you started` : ''}.` : 'Your weigh-ins appear here. The first dot is your starting weight.';
+  return `<section><h2>Weight over time</h2><article class="card">
+    <p class="readout" aria-live="polite">${summary}</p>
+    ${weightChart(points, plan, chartWidth(), short, kg)}
+    <p class="legend"><span class="key trend"></span>Your weight <span class="key plan"></span>Plan</p>
+    ${readings.length ? `<details><summary>Show or remove weigh-ins</summary>${[...readings].reverse().map((w) => `<div class="meal"><span>${short(w.date)}</span><b>${kg(w.kg)}</b><button data-act="delete-weight" data-date="${esc(w.date)}" aria-label="Remove weigh-in from ${short(w.date)}">×</button></div>`).join('')}</details>` : ''}
+    <form data-form="weight" class="weigh">
+      <label>Weight in kg <input name="kg" type="number" step="0.1" min="35" max="250" inputmode="decimal" required></label>
+      <label>Date <input name="date" type="date" required value="${today()}" min="${esc(settings.startDate)}" max="${today()}"></label>
+      <button class="primary">Add weigh-in</button>
+    </form>
+    <p class="tip">Once a week is enough, ideally Sunday before breakfast.</p>
   </article></section>`;
 }
 
@@ -295,6 +335,7 @@ const actions = {
     await save('food', [{ ...data.food.find((f) => f.id === b.dataset.id), deleted: 'yes' }]);
     await refresh();
   },
+  async 'delete-weight'(b) { await save('weight', [{ date: b.dataset.date, kg: '' }]); await refresh(); say('Weigh-in removed.'); },
   async again(b) {
     const { description, grams, kcal, source } = data.food.find((f) => f.id === b.dataset.id);
     await saveFood({ description, grams, kcal, source });
@@ -340,7 +381,7 @@ const forms = {
     await refresh();
     say('Saved.');
   },
-  async weight(f) { await save('weight', [{ date: ui.date, kg: f.get('kg') }]); await refresh(); say('Weight saved.'); },
+  async weight(f) { await save('weight', [{ date: f.get('date'), kg: f.get('kg') }]); await refresh(); say('Weight saved.'); },
   async food(f, how) {
     const description = f.get('description').trim(), grams = f.get('grams');
     if (!description) return;
@@ -371,6 +412,18 @@ const guard = async (fn) => { try { await fn(); } catch (e) { console.error(e); 
 app.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-act]');
   if (b) guard(() => actions[b.dataset.act](b));
+});
+// Show a chart's value when it is hovered, tapped or focused.
+for (const type of ['pointerover', 'click', 'focusin']) app.addEventListener(type, (e) => {
+  const tip = e.target.closest?.('[data-tip]')?.dataset.tip;
+  if (tip) e.target.closest('.card').querySelector('.readout').textContent = tip;
+});
+let drawnWidth = innerWidth;
+addEventListener('resize', () => {
+  // A phone keyboard only changes the height, so it never redraws over a half-typed form.
+  if (innerWidth === drawnWidth) return;
+  drawnWidth = innerWidth;
+  if (settings && ui.tab === 'goals') render();
 });
 // Left and right arrow keys change the day too, unless a form field is in use.
 addEventListener('keydown', (e) => {

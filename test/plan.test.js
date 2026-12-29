@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planFor, stateOn, calories, ladder, weekTarget, addDays, addMonths, weekday, weekProgress, lookAhead } from '../src/plan.js';
+import { planFor, stateOn, calories, ladder, weekTarget, addDays, addMonths, weekday, weekProgress, lookAhead, milestones } from '../src/plan.js';
 import { EXERCISES, WORKOUTS, LOADS } from '../src/exercises.js';
 
 const S = { startDate: '2026-12-28', goalDate: '2027-04-28', startKg: 80, goalKg: 75, heightCm: 180, age: 30, sex: 'male', activity: 1.375, bench: false };
@@ -154,4 +154,36 @@ test('looking ahead moves through the workouts and never changes real ticks', ()
   assert.deepEqual(names, [0, 1, 2, 3, 4, 5].map((i) => WORKOUTS[i].name));
   assert.equal(find(planFor(S, lookAhead(S, t, '2026-12-28', '2026-12-30'), '2026-12-30'), 'pushup').target, '1 × 1');
   assert.equal(t.size, 1);
+});
+test('milestone dates match the day the target first appears when looking ahead', () => {
+  const check = (t, from) => {
+    const list = milestones(S, t, from);
+    for (const m of list.filter((x) => x.date)) {
+      const on = (d) => find(planFor(S, lookAhead(S, t, from, d), d), m.id);
+      const reached = (i) => (i.reps ? i.reps >= Number(m.next.split(' × ')[1]) : parseInt(i.target) >= parseInt(m.next));
+      assert.ok(reached(on(m.date)), `${m.id} ${m.date}`);
+      for (let d = from; d < m.date; d = addDays(d, 1)) if (on(d)) assert.ok(!reached(on(d)), `${m.id} early ${d}`);
+    }
+    return Object.fromEntries(list.map((m) => [m.id, m]));
+  };
+  const fresh = check(new Map(), S.startDate);
+  assert.equal(fresh.pushup.now, '2 × 1');
+  assert.equal(fresh.pushup.next, '3 × 3');
+  // 8 sessions to climb from 2 x 1 to 3 x 3, so it is asked for in the 8th
+  assert.equal(fresh.pushup.date, '2027-01-13');
+  assert.ok(fresh.pullup.date > fresh.pushup.date);
+  const failed = check(new Map([['2026-12-28|pushup', 'fail']]), '2026-12-29');
+  assert.ok(failed.pushup.date > fresh.pushup.date);
+});
+test('milestones: finished and switched-off activities have no date', () => {
+  const done = simulate('2027-04-28', () => 'done');
+  const m = Object.fromEntries(milestones(S, done, '2027-04-28').map((x) => [x.id, x]));
+  assert.equal(m.stand.next, null); assert.equal(m.spin.next, null);
+  const pain = simulate('2027-02-28', (i) => (i.id === 'spin' ? 'pain' : null));
+  const spin = milestones(S, pain, '2027-02-28').find((x) => x.id === 'spin');
+  assert.ok(spin.off); assert.equal(spin.date, null);
+});
+test('the first day back after a break already shows the eased target', () => {
+  const t = simulate('2027-01-02', () => 'done'); // last trained Friday 1 January
+  assert.equal(stateOn(S, t, '2027-01-11').body.pushup.level, stateOn(S, t, '2027-01-10').body.pushup.level - 2);
 });
