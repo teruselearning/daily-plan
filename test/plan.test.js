@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planFor, stateOn, calories, ladder, milestones, addDays, addMonths, weekday, weekProgress } from '../src/plan.js';
+import { planFor, stateOn, calories, ladder, milestones, addDays, addMonths, weekday, weekProgress, lookAhead } from '../src/plan.js';
 import { EXERCISES, WORKOUTS } from '../src/exercises.js';
 
 const S = { startDate: '2026-12-28', goalDate: '2027-04-28', startKg: 80, goalKg: 75, heightCm: 180, age: 30, sex: 'male', activity: 1.375, stepKg: 2, bench: false };
@@ -100,4 +100,12 @@ test('dates and week progress', () => {
   const w = weekProgress(S, new Map([['2026-12-28|stand', 'done']]), '2026-12-29');
   assert.deepEqual(w.stand, { done: 1, total: 5 });
   assert.equal(w.spin.total, 2);
+});
+test('looking ahead moves through the workouts and never changes real ticks', () => {
+  const t = new Map([['2026-12-28|pushup', 'fail']]);
+  const names = ['2026-12-28', '2026-12-30', '2027-01-01', '2027-01-04', '2027-01-06', '2027-01-08']
+    .map((d) => planFor(S, lookAhead(S, t, '2026-12-28', d), d).workout);
+  assert.deepEqual(names, [0, 1, 2, 3, 4, 0].map((i) => WORKOUTS[i].name));
+  assert.equal(find(planFor(S, lookAhead(S, t, '2026-12-28', '2026-12-30'), '2026-12-30'), 'pushup').target, '1 × 1');
+  assert.equal(t.size, 1);
 });

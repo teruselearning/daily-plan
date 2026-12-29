@@ -15,7 +15,7 @@ With Google Drive connected, the files are copied to a `Daily Plan` folder. Each
 its own files and reads the others'. The app only has access to files it created (`drive.file`).
 The Google client ID goes in `src/config.js`; it is a public identifier, not a secret.
 
-The Claude API key is kept separately in the browser and is never in the CSV files.
+The OpenRouter API key, used for meal calorie estimates (`src/estimate.js`), is kept separately in the browser and is never in the CSV files.
 
 ## Publishing
 

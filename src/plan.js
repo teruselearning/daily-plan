@@ -222,3 +222,15 @@ export function weekProgress(s, ticks, date) {
   }
   return out;
 }
+
+/**
+ * For looking ahead: the ticks, plus "done" for everything still unticked from today up to
+ * `date`. Without this, a future day would repeat the next workout instead of moving on.
+ */
+export function lookAhead(s, ticks, today, date) {
+  const out = new Map(ticks);
+  for (let d = today; d < date; d = addDays(d, 1)) {
+    for (const { id } of itemsFor(stateOn(s, out, d), s, d)) if (!out.get(`${d}|${id}`)) out.set(`${d}|${id}`, 'done');
+  }
+  return out;
+}

@@ -1,8 +1,9 @@
 import './style.css';
 import { EXERCISES, BODYWEIGHT } from './exercises.js';
-import { planFor, calories, milestones, weekProgress, addDays, addMonths, daysBetween } from './plan.js';
+import { planFor, calories, milestones, weekProgress, lookAhead, addDays, addMonths, daysBetween } from './plan.js';
 import * as store from './store.js';
 import * as drive from './drive.js';
+import { estimateMeal, MODELS } from './estimate.js';
 
 const app = document.querySelector('#app');
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -10,7 +11,9 @@ const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOff
 const nice = (d, o = { weekday: 'long', day: 'numeric', month: 'long' }) => new Date(d + 'T12:00').toLocaleDateString('en-GB', o);
 const short = (d) => nice(d, { day: 'numeric', month: 'short' });
 const kg = (n) => `${(Math.round(n * 10) / 10).toFixed(1)} kg`;
-const KEY = 'anthropic-key';
+const KEY = 'openrouter-key', OLD_KEY = 'anthropic-key';
+const model = () => (MODELS.find((m) => m.id === settings.model) ?? MODELS[0]).id;
+const lastDay = () => { const month = addDays(today(), 28); return settings.goalDate > month ? settings.goalDate : month; };
 
 const ui = { tab: 'today', date: today(), seenDay: today(), video: null, draft: null, busy: false, msg: '', sync: '' };
 let data, settings, ticks;
@@ -85,13 +88,14 @@ function tickCard(item, title, sub, tip) {
     ${sub ? `<p class="load">${esc(sub)}</p>` : ''}
     <p class="tip">${esc(tip)}</p>
     ${ui.video === item.id ? `<iframe title="How to do ${esc(title)}" src="https://www.youtube-nocookie.com/embed/${ex.video}?rel=0" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>` : ''}
-    <div class="buttons">${btn('done', 'Done')}${btn('fail', 'Couldn’t')}${item.id === 'spin' ? btn('pain', 'Knees hurt') : ''}
+    <div class="buttons">${ui.date > today() ? '' : `${btn('done', 'Done')}${btn('fail', 'Couldn’t')}${item.id === 'spin' ? btn('pain', 'Knees hurt') : ''}`}
     ${ex ? `<button class="link" data-act="video" data-item="${item.id}">${ui.video === item.id ? 'Hide video' : 'Show me how'}</button>` : ''}</div>
   </article>`;
 }
 
 function todayScreen() {
-  const plan = planFor(settings, ticks, ui.date);
+  const future = ui.date > today();
+  const plan = planFor(settings, future ? lookAhead(settings, ticks, today(), ui.date) : ticks, ui.date);
   const by = (g) => plan.items.filter((i) => i.group === g);
   const cal = calories(settings, data.weight, ui.date);
   const meals = data.food.filter((f) => f.date === ui.date);
@@ -110,24 +114,26 @@ function todayScreen() {
   return `${syncBar()}
   <header class="day">
     <button data-act="day" data-n="-1" aria-label="Previous day" ${ui.date <= settings.startDate ? 'disabled' : ''}>‹</button>
-    <div><h1>${ui.date === today() ? 'Today' : nice(ui.date, { weekday: 'long' })}</h1><p>${nice(ui.date)}${plan.items.length ? ` · ${doneCount} of ${plan.items.length} ticked` : ''}</p></div>
-    <button data-act="day" data-n="1" aria-label="Next day" ${ui.date >= today() ? 'disabled' : ''}>›</button>
+    <div><h1>${ui.date === today() ? 'Today' : ui.date === addDays(today(), 1) ? 'Tomorrow' : nice(ui.date, { weekday: 'long' })}</h1><p>${nice(ui.date)}${plan.items.length && !future ? ` · ${doneCount} of ${plan.items.length} ticked` : ''}</p></div>
+    <button data-act="day" data-n="1" aria-label="Next day" ${ui.date >= lastDay() ? 'disabled' : ''}>›</button>
   </header>
+  ${ui.date === today() ? '' : '<div class="back"><button class="link" data-act="today">Back to today</button></div>'}
+  ${future ? '<p class="note">A preview, assuming you complete everything until then. Targets will change with what you tick.</p>' : ''}
 
   <section><h2>Food</h2>
-    <article class="card">
+    <article class="card">${future ? `<p><strong class="big">${cal.target}</strong> kcal for the day</p>` : `
       <div class="row"><span><strong class="big">${Math.abs(left)}</strong> kcal ${left >= 0 ? 'left' : 'over'}</span><span class="tip">${eaten} of ${cal.target}</span></div>
       <progress max="${cal.target}" value="${Math.min(eaten, cal.target)}" aria-label="Calories eaten"></progress>
       ${meals.map((f) => `<div class="meal"><span>${esc(f.description)}${f.grams ? ` <small>${esc(f.grams)} g</small>` : ''}</span><b>${esc(f.kcal)}</b><button data-act="delete-food" data-id="${esc(f.id)}" aria-label="Remove ${esc(f.description)}">×</button></div>`).join('')}
-      ${foodForm()}
+      ${foodForm()}`}
     </article>
   </section>
 
-  ${plan.weighDay ? weighForm() : ''}
+  ${!plan.weighDay ? '' : future ? '<section><h2>Weekly weigh-in</h2><p class="note">Optional weigh-in before breakfast.</p></section>' : weighForm()}
   ${strength ? `<section><h2>Strength <small>${esc(plan.workout)}</small></h2>${strength}</section>` : ''}
   ${spin || spinNote ? `<section><h2>Cardio</h2>${spin}${spinNote}</section>` : ''}
   ${stand ? `<section><h2>Standing</h2>${stand}</section>` : ''}
-  ${strength ? '' : `<p class="note">No strength training today. Next session: ${nice(plan.nextStrength)}.</p>`}`;
+  ${strength ? '' : `<p class="note">No strength training ${ui.date === today() ? 'today' : 'this day'}. Next session: ${nice(plan.nextStrength)}.</p>`}`;
 }
 
 function recentMeals() {
@@ -156,7 +162,7 @@ function foodForm() {
         ${hasKey ? `<button class="primary" value="estimate" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'Estimating…' : 'Estimate calories'}</button>` : ''}
         <button class="${hasKey ? 'link' : 'primary'}" value="manual" ${ui.busy ? 'disabled' : ''}>Type calories myself</button>
       </div>
-      ${hasKey ? '' : '<p class="tip">Add your Claude API key in Settings to have calories estimated for you.</p>'}
+      ${hasKey ? '' : '<p class="tip">Add your OpenRouter API key in Settings to have calories estimated for you.</p>'}
     </form>
     ${recent.length ? `<p class="tip">Eat it again:</p><div class="chips">${recent.map((f) => `<button data-act="again" data-id="${esc(f.id)}">${esc(f.description.slice(0, 40))} · ${esc(f.kcal)}</button>`).join('')}</div>` : ''}`;
 }
@@ -178,7 +184,8 @@ function goalsScreen() {
   const st = planFor(settings, ticks, now).state;
   const next = milestones(settings).find((m) => m.date > now);
   const names = { strength: 'Strength exercises', spin: 'Easy spins', stand: 'Standing days' };
-  const upcoming = planFor(settings, ticks, planFor(settings, ticks, now).nextStrength);
+  const nextDay = planFor(settings, ticks, now).nextStrength;
+  const upcoming = planFor(settings, lookAhead(settings, ticks, now, nextDay), nextDay);
   return `
   <h1>Goals</h1>
   <section><h2>Weight</h2><article class="card">
@@ -225,10 +232,11 @@ function settingsScreen() {
   </form></article>
   ${settings ? `
   ${planFor(settings, ticks, today()).state.spin.pains >= 2 ? '<section><h2>Spinning</h2><article class="card"><p>Switched off because of knee pain.</p><div class="buttons"><button data-act="spin-on">Start again at 5 minutes</button></div></article></section>' : ''}
-  <section><h2>Claude API key</h2><article class="card"><form data-form="key">
-    <p class="tip">Kept only in this browser, never in your CSV files, and sent only to Anthropic. Use a key made just for this app, with a low spending limit.</p>
-    <label>API key <input name="key" type="password" autocomplete="off" required placeholder="${localStorage.getItem(KEY) ? 'A key is saved' : 'sk-ant-…'}"></label>
-    <div class="buttons"><button class="primary">Save key</button>${localStorage.getItem(KEY) ? '<button type="button" data-act="forget-key">Remove key</button>' : ''}</div>
+  <section><h2>Calorie estimates</h2><article class="card"><form data-form="key">
+    <p class="tip">Kept only in this browser, never in your CSV files, and sent only to OpenRouter. Use a key made just for this app, with a low credit limit.</p>
+    <label>OpenRouter API key <input name="key" type="password" autocomplete="off" ${localStorage.getItem(KEY) ? '' : 'required'} placeholder="${localStorage.getItem(KEY) ? 'A key is saved' : 'sk-or-…'}"></label>
+    <label>Model <select name="model">${MODELS.map((m) => opt(m.id, m.name, model())).join('')}</select></label>
+    <div class="buttons"><button class="primary">Save</button>${localStorage.getItem(KEY) ? '<button type="button" data-act="forget-key">Remove key</button>' : ''}${localStorage.getItem(OLD_KEY) ? '<button type="button" data-act="forget-old-key">Remove unused Claude key</button>' : ''}</div>
   </form></article></section>` : ''}
   ${settings ? driveCard() : ''}
   <section><h2>Your data</h2><article class="card">
@@ -260,6 +268,7 @@ const saveFood = (f) => save('food', [{ id: crypto.randomUUID(), date: ui.date, 
 const actions = {
   tab: (b) => { ui.tab = b.dataset.tab; ui.video = null; render(); scrollTo(0, 0); },
   day: (b) => { ui.date = addDays(ui.date, Number(b.dataset.n)); ui.video = null; ui.draft = null; render(); },
+  today: () => { ui.date = today(); ui.video = null; ui.draft = null; render(); },
   video: (b) => { ui.video = ui.video === b.dataset.item ? null : b.dataset.item; render(); },
   async tick(b) {
     const { item, result, target } = b.dataset;
@@ -286,6 +295,7 @@ const actions = {
   },
   'drive-off': () => { drive.unlink(); localStorage.removeItem(SYNCED); say('Disconnected. Your files stay on this device and in Drive.'); },
   async 'spin-on'() { await save('settings', [{ key: 'spinReset', value: today() }]); await refresh(); },
+  'forget-old-key': () => { localStorage.removeItem(OLD_KEY); say('Old Claude key removed from this device.'); },
   'forget-key': () => { localStorage.removeItem(KEY); say('Key removed.'); },
   async export() {
     for (const { name, text } of await store.exportFiles()) {
@@ -310,9 +320,12 @@ const forms = {
     await refresh();
     if (!first) say('Saved.');
   },
-  key(f) {
-    localStorage.setItem(KEY, f.get('key').trim());
-    say('Key saved on this device.');
+  async key(f) {
+    const key = f.get('key').trim();
+    if (key) localStorage.setItem(KEY, key);
+    if (f.get('model') !== model()) await save('settings', [{ key: 'model', value: f.get('model') }]);
+    await refresh();
+    say('Saved.');
   },
   async weight(f) { await save('weight', [{ date: ui.date, kg: f.get('kg') }]); await refresh(); say('Weight saved.'); },
   async food(f, how) {
@@ -323,9 +336,8 @@ const forms = {
     for (const b of app.querySelectorAll('[data-form=food] button')) b.disabled = true;
     app.querySelector('[data-form=food] [value=estimate]').textContent = 'Estimating…';
     try {
-      const { estimateMeal } = await import('./claude.js');
-      const r = await estimateMeal(localStorage.getItem(KEY), description, grams);
-      ui.draft = { description, grams: grams || r.items.reduce((n, i) => n + i.grams, 0), source: 'claude', ...r };
+      const r = await estimateMeal(localStorage.getItem(KEY), model(), description, grams);
+      ui.draft = { description, grams: grams || r.items.reduce((n, i) => n + i.grams, 0), source: model(), ...r };
     } catch (e) {
       // Keep what was typed, so the calories can be entered by hand.
       ui.draft = { description, grams, source: 'typed' };
@@ -346,6 +358,12 @@ const guard = async (fn) => { try { await fn(); } catch (e) { console.error(e); 
 app.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-act]');
   if (b) guard(() => actions[b.dataset.act](b));
+});
+// Left and right arrow keys change the day too, unless a form field is in use.
+addEventListener('keydown', (e) => {
+  if (ui.tab !== 'today' || ui.draft || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || /INPUT|SELECT/.test(e.target.tagName)) return;
+  const n = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (n) app.querySelector(`[data-act=day][data-n="${n}"]`)?.click();
 });
 app.addEventListener('submit', (e) => {
   e.preventDefault();
