@@ -1,0 +1,373 @@
+import './style.css';
+import { EXERCISES, BODYWEIGHT } from './exercises.js';
+import { planFor, calories, milestones, weekProgress, addDays, addMonths, daysBetween } from './plan.js';
+import * as store from './store.js';
+import * as drive from './drive.js';
+
+const app = document.querySelector('#app');
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const nice = (d, o = { weekday: 'long', day: 'numeric', month: 'long' }) => new Date(d + 'T12:00').toLocaleDateString('en-GB', o);
+const short = (d) => nice(d, { day: 'numeric', month: 'short' });
+const kg = (n) => `${(Math.round(n * 10) / 10).toFixed(1)} kg`;
+const KEY = 'anthropic-key';
+
+const ui = { tab: 'today', date: today(), seenDay: today(), video: null, draft: null, busy: false, msg: '', sync: '' };
+let data, settings, ticks;
+
+const NUMBERS = ['startKg', 'goalKg', 'heightCm', 'age', 'activity', 'stepKg'];
+async function refresh({ background = false } = {}) {
+  data = await store.load();
+  const s = Object.fromEntries(data.settings.map((r) => [r.key, r.value]));
+  for (const k of NUMBERS) s[k] = Number(s[k]);
+  s.bench = s.bench === 'yes';
+  settings = s.startDate ? s : null;
+  ticks = new Map(data.ticks.map((r) => [`${r.date}|${r.item}`, r.result]));
+  data.food = data.food.filter((f) => !f.deleted);
+  data.weight = data.weight.map((w) => ({ date: w.date, kg: Number(w.kg) }));
+  // Don't redraw under someone who is typing or watching a video; the next tap will.
+  if (background && settings && (ui.draft || ui.busy || ui.video || /INPUT|SELECT/.test(document.activeElement?.tagName)
+    || [...app.querySelectorAll('[data-form=food] input')].some((i) => i.value))) return;
+  render();
+}
+
+// ---- Google Drive ---------------------------------------------------------
+
+const SYNCED = 'fitness-last-sync';
+function syncStatus() {
+  if (ui.sync) return ui.sync;
+  const at = localStorage.getItem(SYNCED);
+  return at ? `Last synced ${new Date(at).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}.` : 'Not synced yet.';
+}
+function showSync(text) {
+  ui.sync = text;
+  for (const el of app.querySelectorAll('[data-sync]')) el.textContent = syncStatus();
+}
+async function sync() {
+  if (!drive.linked() || !drive.signedIn()) return;
+  const fresh = !settings;
+  showSync('Syncing…');
+  try {
+    const changed = await store.syncWith(drive);
+    localStorage.setItem(SYNCED, new Date().toISOString());
+    showSync('');
+    if (changed) await refresh({ background: true });
+    if (fresh && settings) { ui.tab = 'today'; render(); }
+  } catch (e) {
+    console.error(e);
+    showSync(e.message);
+  }
+}
+let syncTimer;
+const syncSoon = (ms = 3000) => { clearTimeout(syncTimer); syncTimer = setTimeout(sync, ms); };
+/** Save here first, then copy to Drive shortly after. */
+const save = async (table, rows) => { await store.save(table, rows); syncSoon(); };
+
+const syncBar = () => (drive.linked() && !drive.signedIn()
+  ? `<div class="syncbar"><span data-sync>${esc(syncStatus())}</span><button data-act="drive">Sync</button></div>` : '');
+function driveCard() {
+  if (!drive.available) return '';
+  return `<section><h2>Google Drive</h2><article class="card">
+    ${drive.linked() ? `<p data-sync>${esc(syncStatus())}</p><p class="tip">Syncs by itself while you’re signed in. Google ends that after about an hour, then a Sync button appears on Today.</p>`
+      : `<p>${settings ? 'Keep your phone and PC in step.' : 'Already set up on another device? Connect to load your plan.'}</p><p class="tip">Your CSV files go in a PersonalFitness folder. The app can’t see anything else in your Drive.</p>`}
+    <div class="buttons"><button class="primary" data-act="drive">${drive.linked() ? 'Sync now' : 'Connect Google Drive'}</button>${drive.linked() ? '<button data-act="drive-off">Disconnect</button>' : ''}</div>
+  </article></section>`;
+}
+
+// ---- Screens --------------------------------------------------------------
+
+function tickCard(item, title, sub, tip) {
+  const result = ticks.get(`${ui.date}|${item.id}`);
+  const ex = EXERCISES[item.id];
+  const btn = (r, label) => `<button class="tick ${r} ${result === r ? 'on' : ''}" data-act="tick" data-item="${item.id}" data-result="${r}" data-target="${esc([item.target, item.load].filter(Boolean).join(' @ '))}" aria-pressed="${result === r}">${label}</button>`;
+  return `<article class="card ${result ? 'ticked' : ''}">
+    <div class="row"><h3>${esc(title)}</h3><strong class="target">${esc(item.target)}</strong></div>
+    ${sub ? `<p class="load">${esc(sub)}</p>` : ''}
+    <p class="tip">${esc(tip)}</p>
+    ${ui.video === item.id ? `<iframe title="How to do ${esc(title)}" src="https://www.youtube-nocookie.com/embed/${ex.video}?rel=0" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>` : ''}
+    <div class="buttons">${btn('done', 'Done')}${btn('fail', 'Couldn’t')}${item.id === 'spin' ? btn('pain', 'Knees hurt') : ''}
+    ${ex ? `<button class="link" data-act="video" data-item="${item.id}">${ui.video === item.id ? 'Hide video' : 'Show me how'}</button>` : ''}</div>
+  </article>`;
+}
+
+function todayScreen() {
+  const plan = planFor(settings, ticks, ui.date);
+  const by = (g) => plan.items.filter((i) => i.group === g);
+  const cal = calories(settings, data.weight, ui.date);
+  const meals = data.food.filter((f) => f.date === ui.date);
+  const eaten = meals.reduce((n, f) => n + Number(f.kcal), 0);
+  const left = cal.target - eaten;
+  const spinState = plan.state.spin;
+  const doneCount = plan.items.filter((i) => ticks.get(`${ui.date}|${i.id}`)).length;
+
+  const strength = by('strength').map((i) => tickCard(i, EXERCISES[i.id].name, i.load, EXERCISES[i.id].tip)).join('');
+  const spin = by('spin').map((i) => tickCard(i, 'Easy spin', null, 'Light resistance, saddle high enough that your knee is only slightly bent at the bottom. Stop if it hurts.')).join('');
+  const stand = by('stand').map((i) => tickCard(i, 'Stand at your desk', null, 'Total for the day. Split it into blocks of 15 to 30 minutes.')).join('');
+  let spinNote = '';
+  if (spinState.pains >= 2) spinNote = '<p class="note">Spinning is off because it has hurt your knees twice. Ask a GP or physio before starting again; you can turn it back on in Settings.</p>';
+  else if (spinState.pausedUntil && ui.date < spinState.pausedUntil) spinNote = `<p class="note">Spinning is paused until ${short(spinState.pausedUntil)} to rest your knees.</p>`;
+
+  return `${syncBar()}
+  <header class="day">
+    <button data-act="day" data-n="-1" aria-label="Previous day" ${ui.date <= settings.startDate ? 'disabled' : ''}>‹</button>
+    <div><h1>${ui.date === today() ? 'Today' : nice(ui.date, { weekday: 'long' })}</h1><p>${nice(ui.date)}${plan.items.length ? ` · ${doneCount} of ${plan.items.length} ticked` : ''}</p></div>
+    <button data-act="day" data-n="1" aria-label="Next day" ${ui.date >= today() ? 'disabled' : ''}>›</button>
+  </header>
+
+  <section><h2>Food</h2>
+    <article class="card">
+      <div class="row"><span><strong class="big">${Math.abs(left)}</strong> kcal ${left >= 0 ? 'left' : 'over'}</span><span class="tip">${eaten} of ${cal.target}</span></div>
+      <progress max="${cal.target}" value="${Math.min(eaten, cal.target)}" aria-label="Calories eaten"></progress>
+      ${meals.map((f) => `<div class="meal"><span>${esc(f.description)}${f.grams ? ` <small>${esc(f.grams)} g</small>` : ''}</span><b>${esc(f.kcal)}</b><button data-act="delete-food" data-id="${esc(f.id)}" aria-label="Remove ${esc(f.description)}">×</button></div>`).join('')}
+      ${foodForm()}
+    </article>
+  </section>
+
+  ${plan.weighDay ? weighForm() : ''}
+  ${strength ? `<section><h2>Strength <small>${esc(plan.workout)}</small></h2>${strength}</section>` : ''}
+  ${spin || spinNote ? `<section><h2>Cardio</h2>${spin}${spinNote}</section>` : ''}
+  ${stand ? `<section><h2>Standing</h2>${stand}</section>` : ''}
+  ${strength ? '' : `<p class="note">No strength training today. Next session: ${nice(plan.nextStrength)}.</p>`}`;
+}
+
+function recentMeals() {
+  const seen = new Map();
+  for (const f of [...data.food].sort((a, b) => b.updated_at.localeCompare(a.updated_at))) {
+    const k = f.description.toLowerCase();
+    if (!seen.has(k)) seen.set(k, f);
+  }
+  return [...seen.values()].slice(0, 5);
+}
+
+function foodForm() {
+  const d = ui.draft;
+  if (d) return `<form data-form="save-food" class="estimate">
+      <p><strong>${esc(d.description)}</strong></p>
+      ${d.items ? `<ul>${d.items.map((i) => `<li>${esc(i.name)}, ${esc(i.grams)} g <b>${esc(i.kcal)}</b></li>`).join('')}</ul><p class="tip">${esc(d.note)}</p>` : ''}
+      <label>Calories <input name="kcal" type="number" min="0" max="9999" step="1" required value="${esc(d.kcal ?? '')}"></label>
+      <div class="buttons"><button class="primary">Add</button><button type="button" data-act="cancel-food">Cancel</button></div>
+    </form>`;
+  const hasKey = !!localStorage.getItem(KEY);
+  const recent = recentMeals();
+  return `<form data-form="food">
+      <label>What did you eat? <input name="description" required maxlength="500" autocomplete="off" placeholder="Chicken curry with rice"></label>
+      <label>Rough weight in grams (optional) <input name="grams" type="number" min="1" max="5000" inputmode="numeric" placeholder="450"></label>
+      <div class="buttons">
+        ${hasKey ? `<button class="primary" value="estimate" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'Estimating…' : 'Estimate calories'}</button>` : ''}
+        <button class="${hasKey ? 'link' : 'primary'}" value="manual" ${ui.busy ? 'disabled' : ''}>Type calories myself</button>
+      </div>
+      ${hasKey ? '' : '<p class="tip">Add your Claude API key in Settings to have calories estimated for you.</p>'}
+    </form>
+    ${recent.length ? `<p class="tip">Eat it again:</p><div class="chips">${recent.map((f) => `<button data-act="again" data-id="${esc(f.id)}">${esc(f.description.slice(0, 40))} · ${esc(f.kcal)}</button>`).join('')}</div>` : ''}`;
+}
+
+function weighForm() {
+  const w = data.weight.find((x) => x.date === ui.date);
+  const cal = calories(settings, data.weight, ui.date);
+  return `<section><h2>Weekly weigh-in</h2><article class="card"><form data-form="weight">
+    <p class="tip">Optional, once a week before breakfast. Your plan expects about ${kg(cal.expectedKg)}. Your calorie goal adjusts to what you enter.</p>
+    <label>Weight in kg <input name="kg" type="number" step="0.1" min="35" max="250" required value="${w ? w.kg : ''}"></label>
+    <div class="buttons"><button class="primary">${w ? 'Update' : 'Save'}</button></div></form></article></section>`;
+}
+
+function goalsScreen() {
+  const now = today();
+  const cal = calories(settings, data.weight, now);
+  const last = [...data.weight].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
+  const week = weekProgress(settings, ticks, now);
+  const st = planFor(settings, ticks, now).state;
+  const next = milestones(settings).find((m) => m.date > now);
+  const names = { strength: 'Strength exercises', spin: 'Easy spins', stand: 'Standing days' };
+  const upcoming = planFor(settings, ticks, planFor(settings, ticks, now).nextStrength);
+  return `
+  <h1>Goals</h1>
+  <section><h2>Weight</h2><article class="card">
+    <div class="row"><span><strong class="big">${kg(cal.goalKg)}</strong> by ${short(settings.goalDate)}</span></div>
+    <p>${cal.reached ? 'You’ve reached your goal. Your calories are now set to hold your weight.' : next ? `Next milestone: <strong>${kg(next.kg)}</strong> by ${short(next.date)}.` : 'Your goal date has passed. Set a new one in Settings.'}</p>
+    <p>${last ? `Last weigh-in: ${kg(last.kg)} on ${short(last.date)}.` : `Starting weight: ${kg(settings.startKg)}.`}</p>
+    <p>Eat about <strong>${cal.target} kcal</strong> a day. That is ${cal.deficit} below the ${cal.maintenance} or so you use.</p>
+    ${cal.onTime ? '' : '<p class="note">To keep eating enough, your calories can’t go low enough to hit that date. Give yourself longer by moving the goal date in Settings.</p>'}
+    ${cal.goalRaised ? `<p class="note">${kg(settings.goalKg)} would be underweight for your height (BMI below 18.5), so the plan stops at ${kg(cal.goalKg)}.</p>` : ''}
+  </article></section>
+  <section><h2>This week</h2><article class="card">
+    ${Object.entries(names).filter(([g]) => week[g]).map(([g, n]) => `<div class="goal"><div class="row"><span>${n}</span><b>${week[g].done} of ${week[g].total}</b></div><progress max="${week[g].total}" value="${week[g].done}" aria-label="${n}"></progress></div>`).join('') || '<p>Nothing planned.</p>'}
+  </article></section>
+  <section><h2>Next session <small>${nice(planFor(settings, ticks, now).nextStrength)}</small></h2><article class="card">
+    ${upcoming.items.filter((i) => i.group === 'strength').map((i) => `<div class="meal"><span>${esc(EXERCISES[i.id].name)}${i.kg ? ` <small>${i.kg} kg</small>` : ''}</span><b>${esc(i.target)}</b></div>`).join('')}
+    <p class="tip">Targets go up when you tap Done and come down when you tap Couldn’t. Skipped days change nothing.</p>
+  </article></section>
+  <section><h2>Building towards</h2><article class="card">
+    ${BODYWEIGHT.map((id) => { const goal = Math.ceil((st.body[id].level + 4) / 3); const reps = [1, 3, 5, 8, 10, 15, 20].find((r) => r >= Math.max(3, goal)) ?? 20; return `<div class="meal"><span>${EXERCISES[id].name}</span><b>3 × ${reps}</b></div>`; }).join('')}
+    <div class="meal"><span>Easy spin</span><b>${st.spin.pains >= 2 ? 'Off' : '20 minutes'}</b></div>
+    <div class="meal"><span>Standing</span><b>${Math.min(180, Math.floor(st.stand.min / 60 + 1) * 60)} minutes a day</b></div>
+  </article></section>`;
+}
+
+function settingsScreen() {
+  const s = settings ?? { activity: 1.375, stepKg: 2, goalDate: addMonths(today(), 4) };
+  const opt = (v, label, cur) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${label}</option>`;
+  const field = (name, label, attrs) => `<label>${label} <input name="${name}" type="number" required value="${esc(s[name] ?? '')}" ${attrs}></label>`;
+  return `
+  <h1>${settings ? 'Settings' : 'Set up your plan'}</h1>
+  ${settings ? '' : '<p>A few details so the calorie goal fits you. They are only stored in your own CSV files.</p>'}
+  ${settings ? '' : driveCard()}
+  <article class="card"><form data-form="settings">
+    ${field('startKg', settings ? 'Starting weight (kg)' : 'Weight now (kg)', 'step="0.1" min="35" max="250"')}
+    ${field('goalKg', 'Goal weight (kg)', 'step="0.1" min="35" max="250"')}
+    <label>Goal date <input name="goalDate" type="date" required value="${esc(s.goalDate)}" min="${addDays(settings?.startDate ?? today(), 28)}"></label>
+    ${field('heightCm', 'Height (cm)', 'min="120" max="230"')}
+    ${field('age', 'Age', 'min="18" max="100"')}
+    <label>Sex (used in the calorie formula) <select name="sex" required><option value="">Choose…</option>${opt('male', 'Male', s.sex)}${opt('female', 'Female', s.sex)}</select></label>
+    <label>Activity <select name="activity">${opt(1.2, 'Mostly sitting, little exercise', s.activity)}${opt(1.375, 'Desk job plus this plan', s.activity)}${opt(1.55, 'On my feet a lot plus this plan', s.activity)}</select></label>
+    <label>Smallest step on each dumbbell <select name="stepKg">${[1, 2, 2.5, 4, 5].map((n) => opt(n, `${n} kg`, s.stepKg)).join('')}</select></label>
+    <label class="check"><input type="checkbox" name="bench" ${s.bench ? 'checked' : ''}> I have a weights bench</label>
+    <div class="buttons"><button class="primary">${settings ? 'Save' : 'Start my plan'}</button></div>
+  </form></article>
+  ${settings ? `
+  ${planFor(settings, ticks, today()).state.spin.pains >= 2 ? '<section><h2>Spinning</h2><article class="card"><p>Switched off because of knee pain.</p><div class="buttons"><button data-act="spin-on">Start again at 5 minutes</button></div></article></section>' : ''}
+  <section><h2>Claude API key</h2><article class="card"><form data-form="key">
+    <p class="tip">Kept only in this browser, never in your CSV files, and sent only to Anthropic. Use a key made just for this app, with a low spending limit.</p>
+    <label>API key <input name="key" type="password" autocomplete="off" required placeholder="${localStorage.getItem(KEY) ? 'A key is saved' : 'sk-ant-…'}"></label>
+    <div class="buttons"><button class="primary">Save key</button>${localStorage.getItem(KEY) ? '<button type="button" data-act="forget-key">Remove key</button>' : ''}</div>
+  </form></article></section>` : ''}
+  ${settings ? driveCard() : ''}
+  <section><h2>Your data</h2><article class="card">
+    <p class="tip">${settings ? 'Download your CSV files as a backup, or load' : 'Already using the app elsewhere? Load'} CSV files from another device. Newer entries win.</p>
+    <div class="buttons">${settings ? '<button data-act="export">Download CSVs</button>' : ''}<label class="button">Load CSVs<input type="file" multiple accept=".csv" data-act="import" hidden></label></div>
+  </article></section>`;
+}
+
+function render() {
+  if (!settings) ui.tab = 'settings';
+  const screen = { today: todayScreen, goals: goalsScreen, settings: settingsScreen }[ui.tab]();
+  app.innerHTML = `<main>${screen}</main>
+    <div role="status" class="${ui.msg ? 'toast' : ''}">${esc(ui.msg)}</div>
+    ${settings ? `<nav>${[['today', 'Today'], ['goals', 'Goals'], ['settings', 'Settings']].map(([t, l]) => `<button data-act="tab" data-tab="${t}" ${ui.tab === t ? 'aria-current="page"' : ''}>${l}</button>`).join('')}</nav>` : ''}`;
+}
+
+let timer;
+function say(msg) {
+  ui.msg = msg;
+  render();
+  clearTimeout(timer);
+  timer = setTimeout(() => { ui.msg = ''; const t = app.querySelector('.toast'); if (t) { t.className = ''; t.textContent = ''; } }, 6000);
+}
+
+// ---- Actions --------------------------------------------------------------
+
+const saveFood = (f) => save('food', [{ id: crypto.randomUUID(), date: ui.date, deleted: '', ...f }]);
+
+const actions = {
+  tab: (b) => { ui.tab = b.dataset.tab; ui.video = null; render(); scrollTo(0, 0); },
+  day: (b) => { ui.date = addDays(ui.date, Number(b.dataset.n)); ui.video = null; ui.draft = null; render(); },
+  video: (b) => { ui.video = ui.video === b.dataset.item ? null : b.dataset.item; render(); },
+  async tick(b) {
+    const { item, result, target } = b.dataset;
+    const same = ticks.get(`${ui.date}|${item}`) === result; // tapping again clears it
+    if (ui.video === item) ui.video = null;
+    await save('ticks', [{ date: ui.date, item, result: same ? '' : result, target }]);
+    await refresh();
+  },
+  'cancel-food': () => { ui.draft = null; render(); },
+  async 'delete-food'(b) {
+    await save('food', [{ ...data.food.find((f) => f.id === b.dataset.id), deleted: 'yes' }]);
+    await refresh();
+  },
+  async again(b) {
+    const { description, grams, kcal, source } = data.food.find((f) => f.id === b.dataset.id);
+    await saveFood({ description, grams, kcal, source });
+    await refresh();
+  },
+  async drive() {
+    if (!drive.signedIn()) await drive.signIn();
+    render();
+    await sync();
+    render();
+  },
+  'drive-off': () => { drive.unlink(); localStorage.removeItem(SYNCED); say('Disconnected. Your files stay on this device and in Drive.'); },
+  async 'spin-on'() { await save('settings', [{ key: 'spinReset', value: today() }]); await refresh(); },
+  'forget-key': () => { localStorage.removeItem(KEY); say('Key removed.'); },
+  async export() {
+    for (const { name, text } of await store.exportFiles()) {
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob(['\uFEFF' + text], { type: 'text/csv' })), download: name });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  },
+};
+
+const forms = {
+  async settings(f) {
+    const v = Object.fromEntries(f);
+    v.bench = f.has('bench') ? 'yes' : 'no';
+    if (Number(v.goalKg) > Number(v.startKg)) return say('This plan is for losing weight, so the goal must be below your starting weight.');
+    if (!settings) v.startDate = today();
+    await save('settings', Object.entries(v).map(([key, value]) => ({ key, value })));
+    navigator.storage.persist?.();
+    const first = !settings;
+    if (first) { ui.tab = 'today'; ui.date = today(); }
+    await refresh();
+    if (!first) say('Saved.');
+  },
+  key(f) {
+    localStorage.setItem(KEY, f.get('key').trim());
+    say('Key saved on this device.');
+  },
+  async weight(f) { await save('weight', [{ date: ui.date, kg: f.get('kg') }]); await refresh(); say('Weight saved.'); },
+  async food(f, how) {
+    const description = f.get('description').trim(), grams = f.get('grams');
+    if (!description) return;
+    if (how === 'manual') { ui.draft = { description, grams, source: 'typed' }; return render(); }
+    ui.busy = true;
+    for (const b of app.querySelectorAll('[data-form=food] button')) b.disabled = true;
+    app.querySelector('[data-form=food] [value=estimate]').textContent = 'Estimating…';
+    try {
+      const { estimateMeal } = await import('./claude.js');
+      const r = await estimateMeal(localStorage.getItem(KEY), description, grams);
+      ui.draft = { description, grams: grams || r.items.reduce((n, i) => n + i.grams, 0), source: 'claude', ...r };
+    } catch (e) {
+      // Keep what was typed, so the calories can be entered by hand.
+      ui.draft = { description, grams, source: 'typed' };
+      ui.msg = e.message;
+    }
+    ui.busy = false;
+    ui.msg ? say(ui.msg) : render();
+  },
+  async 'save-food'(f) {
+    const { description, grams, source } = ui.draft;
+    await saveFood({ description, grams, source, kcal: String(Math.round(Number(f.get('kcal')))) });
+    ui.draft = null;
+    await refresh();
+  },
+};
+
+const guard = async (fn) => { try { await fn(); } catch (e) { console.error(e); say(e.message || 'Something went wrong.'); } };
+app.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (b) guard(() => actions[b.dataset.act](b));
+});
+app.addEventListener('submit', (e) => {
+  e.preventDefault();
+  guard(() => forms[e.target.dataset.form](new FormData(e.target), e.submitter?.value));
+});
+app.addEventListener('change', (e) => {
+  if (e.target.dataset.act === 'import') guard(async () => { await store.importFiles([...e.target.files]); await refresh(); syncSoon(); say('Files loaded.'); });
+});
+// Move to the new day when the app is reopened after midnight.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  syncSoon(0);
+  if (ui.seenDay === today()) return;
+  ui.seenDay = ui.date = today();
+  if (settings && !ui.draft && !ui.busy) render();
+});
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  // The first visit loads before the worker is ready, so hand it the files to keep.
+  navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready).then((reg) =>
+    reg.active.postMessage({ cache: ['./', ...performance.getEntriesByType('resource').map((r) => r.name).filter((u) => u.startsWith(location.origin))] }));
+}
+addEventListener('online', () => syncSoon(0));
+if (drive.available) drive.prepare().catch(() => {}); // offline: tried again on tap
+guard(async () => { await refresh(); syncSoon(0); });
