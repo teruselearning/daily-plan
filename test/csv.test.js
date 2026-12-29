@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { toCsv, parseCsv, merge, TABLES } from '../src/csv.js';
 
 test('awkward text survives a round trip', () => {
-  const row = { updated_at: 't', id: '1', date: 'd', description: 'eggs, "fried"\nand toast', grams: '200', kcal: '300', source: 'claude', deleted: '' };
+  const row = { updated_at: 't', id: '1', date: 'd', description: 'eggs, "fried"\nand toast', grams: '200', kcal: '300', source: 'claude', deleted: '', protein: '18' };
   assert.deepEqual(parseCsv(toCsv(TABLES.food.columns, [row])), [row]);
 });
 test('reads files re-saved with a BOM and plain newlines', () => {

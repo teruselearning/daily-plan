@@ -53,6 +53,17 @@ export function calories(s, weights, date) {
   };
 }
 
+/**
+ * Daily protein in grams. Trials of strength training find little extra muscle beyond about
+ * 1.6 g per kg of body weight (Morton et al. 2018, https://pubmed.ncbi.nlm.nih.gov/28698222/).
+ * This aims slightly higher because the plan also eats below maintenance.
+ */
+const PROTEIN_PER_KG = 1.8;
+export function proteinTarget(s, weights, date) {
+  const last = weights.filter((w) => w.date <= date && w.date >= s.startDate).sort((a, b) => a.date.localeCompare(b.date)).at(-1);
+  return Math.round(((last?.kg ?? s.startKg) * PROTEIN_PER_KG) / 5) * 5;
+}
+
 const monday = (d) => addDays(d, -((weekday(d) + 6) % 7));
 
 /**

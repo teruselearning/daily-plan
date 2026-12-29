@@ -78,3 +78,6 @@ th:first-child, td:first-child { text-align: left; }
 .weigh { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: end; border-top: 1px solid var(--line); margin-top: 8px; }
 .weigh label { flex: 1 1 130px; }
 .weigh button { flex: 1 1 100%; margin-top: 12px; }
+.row.second { margin-top: 14px; }
+.meal .nutrition { flex: none; }
+.estimate li { padding: 6px 0; border-top: 1px solid var(--line); }

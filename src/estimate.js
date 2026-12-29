@@ -1,4 +1,4 @@
-// Estimates the calories in a meal using a model on OpenRouter.
+// Estimates the calories and protein in a meal using a model on OpenRouter.
 export const MODELS = [
   { id: 'anthropic/claude-haiku-5.5', name: 'Claude Haiku 5.5' },
   { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash (cheaper)' },
@@ -12,8 +12,8 @@ const SCHEMA = {
       type: 'array',
       items: {
         type: 'object',
-        properties: { name: { type: 'string' }, grams: { type: 'integer' }, kcal: { type: 'integer' } },
-        required: ['name', 'grams', 'kcal'],
+        properties: { name: { type: 'string' }, grams: { type: 'integer' }, kcal: { type: 'integer' }, protein_g: { type: 'integer' } },
+        required: ['name', 'grams', 'kcal', 'protein_g'],
         additionalProperties: false,
       },
     },
@@ -23,9 +23,9 @@ const SCHEMA = {
   additionalProperties: false,
 };
 
-const SYSTEM = `Estimate the calories in a meal for someone's food diary.
-List each food with its weight in grams and its kcal. If a total weight is given, the item weights must add up to it. Otherwise assume typical UK portions.
-Include cooking oil, butter, dressings and sauces that the dish would normally contain. Give your most likely figure, not a deliberately low one.
+const SYSTEM = `Estimate the calories and protein in a meal for someone's food diary.
+List each food with its weight in grams, its kcal and its protein in grams (protein_g). If a total weight is given, the item weights must add up to it. Otherwise assume typical UK portions.
+Include cooking oil, butter, dressings and sauces that the dish would normally contain. Give your most likely figures, not deliberately low or high ones.
 In "note", state the main assumption in one short sentence. If the text does not describe food or drink, return no items and say so in "note".`;
 
 const RETRY = 'Try again, or type the calories yourself.';
@@ -42,13 +42,14 @@ function read(content) {
   let out;
   try { out = JSON.parse(content); } catch { /* handled below */ }
   const amount = (n) => Number.isFinite(n) && n >= 0;
-  if (!Array.isArray(out?.items) || !out.items.every((i) => i && typeof i.name === 'string' && amount(i.grams) && amount(i.kcal))) {
+  if (!Array.isArray(out?.items) || !out.items.every((i) => i && typeof i.name === 'string' && amount(i.grams) && amount(i.kcal) && amount(i.protein_g))) {
     throw new Error(`The estimate came back garbled. ${RETRY}`);
   }
   const note = typeof out.note === 'string' ? out.note : '';
   if (!out.items.length) throw new Error(note || 'That does not look like a meal.');
-  const items = out.items.map((i) => ({ name: i.name, grams: Math.round(i.grams), kcal: Math.round(i.kcal) }));
-  return { items, note, kcal: items.reduce((n, i) => n + i.kcal, 0) };
+  const items = out.items.map((i) => ({ name: i.name, grams: Math.round(i.grams), kcal: Math.round(i.kcal), protein: Math.round(i.protein_g) }));
+  const total = (key) => items.reduce((n, i) => n + i[key], 0);
+  return { items, note, kcal: total('kcal'), protein: total('protein') };
 }
 
 export async function estimateMeal(apiKey, model, description, grams) {

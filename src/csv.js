@@ -1,7 +1,8 @@
 // Reading, writing and merging the CSV files.
+// added: columns that older files don't have, which are read as blank.
 export const TABLES = {
   ticks: { columns: ['updated_at', 'date', 'item', 'result', 'target'], key: (r) => `${r.date}|${r.item}` },
-  food: { columns: ['updated_at', 'id', 'date', 'description', 'grams', 'kcal', 'source', 'deleted'], key: (r) => r.id },
+  food: { columns: ['updated_at', 'id', 'date', 'description', 'grams', 'kcal', 'source', 'deleted', 'protein'], added: ['protein'], key: (r) => r.id },
   weight: { columns: ['updated_at', 'date', 'kg'], key: (r) => r.date },
   settings: { columns: ['updated_at', 'key', 'value'], key: (r) => r.key },
 };
@@ -36,11 +37,14 @@ export function parseCsv(text) {
 
 /** Newest edit of each row wins, whichever device made it. */
 export function merge(table, ...lists) {
-  const { key } = TABLES[table];
+  const { key, added = [] } = TABLES[table];
   const out = new Map();
   for (const row of lists.flat()) {
     const old = out.get(key(row));
-    if (!old || row.updated_at >= old.updated_at) out.set(key(row), row);
+    if (old && row.updated_at < old.updated_at) continue;
+    // An older app version drops added columns, so for the same edit a filled value beats a blank.
+    const kept = old?.updated_at === row.updated_at ? added.filter((c) => old[c] && !row[c]).map((c) => [c, old[c]]) : [];
+    out.set(key(row), kept.length ? { ...row, ...Object.fromEntries(kept) } : row);
   }
   return [...out.values()];
 }
@@ -52,9 +56,9 @@ export const tableOf = (name) => name.split('-')[0];
 /** Parse one of the app's files, refusing anything with missing columns. */
 export function readTable(name, text) {
   if (!isDataFile(name)) throw new Error(`${name} is not one of this app’s files.`);
-  const { columns } = TABLES[tableOf(name)];
+  const { columns, added = [] } = TABLES[tableOf(name)];
   const rows = parseCsv(text);
-  if (rows.some((r) => columns.some((c) => !(c in r)))) throw new Error(`${name} is missing some columns.`);
+  if (rows.some((r) => columns.some((c) => !(c in r) && !added.includes(c)))) throw new Error(`${name} is missing some columns.`);
   return rows;
 }
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planFor, stateOn, calories, ladder, weekTarget, addDays, addMonths, weekday, weekProgress, lookAhead, milestones } from '../src/plan.js';
+import { planFor, stateOn, calories, ladder, weekTarget, addDays, addMonths, weekday, weekProgress, lookAhead, milestones, proteinTarget } from '../src/plan.js';
 import { EXERCISES, WORKOUTS, LOADS } from '../src/exercises.js';
 
 const S = { startDate: '2026-12-28', goalDate: '2027-04-28', startKg: 80, goalKg: 75, heightCm: 180, age: 30, sex: 'male', activity: 1.375, bench: false };
@@ -186,4 +186,10 @@ test('milestones: finished and switched-off activities have no date', () => {
 test('the first day back after a break already shows the eased target', () => {
   const t = simulate('2027-01-02', () => 'done'); // last trained Friday 1 January
   assert.equal(stateOn(S, t, '2027-01-11').body.pushup.level, stateOn(S, t, '2027-01-10').body.pushup.level - 2);
+});
+test('protein target follows the latest weight', () => {
+  assert.equal(proteinTarget(S, [], S.startDate), 145); // 80 x 1.8 = 144
+  const w = [{ date: '2027-02-01', kg: 76 }];
+  assert.equal(proteinTarget(S, w, '2027-01-31'), 145);
+  assert.equal(proteinTarget(S, w, '2027-02-01'), 135);
 });

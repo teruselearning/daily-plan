@@ -7,8 +7,9 @@ const content = (o) => ({ choices: [{ finish_reason: 'stop', message: { content:
 const run = () => estimateMeal('test-key', MODELS[0].id, 'Curry', '450');
 
 test('adds up the items and sends the expected request', async () => {
-  const sent = reply(200, content({ items: [{ name: 'Curry', grams: 300, kcal: 420 }, { name: 'Rice', grams: 150, kcal: 195 }], note: 'Creamy.' }));
-  assert.equal((await run()).kcal, 615);
+  const sent = reply(200, content({ items: [{ name: 'Curry', grams: 300, kcal: 420, protein_g: 30 }, { name: 'Rice', grams: 150, kcal: 195, protein_g: 4 }], note: 'Creamy.' }));
+  const r = await run();
+  assert.equal(r.kcal, 615); assert.equal(r.protein, 34);
   assert.equal(sent().url, 'https://openrouter.ai/api/v1/chat/completions');
   assert.equal(sent().body.model, 'anthropic/claude-haiku-5.5');
   assert.match(sent().body.messages[1].content, /450 g/);
@@ -22,6 +23,7 @@ test('explains failures, including ones inside a 200', async () => {
     [200, content('not json'), /garbled/],
     [200, content(''), /garbled/],
     [200, content({ items: [{ name: 'a', grams: 1, kcal: '9' }], note: '' }), /garbled/],
+    [200, content({ items: [{ name: 'a', grams: 1, kcal: 9 }], note: '' }), /garbled/],
     [200, content({ items: [], note: 'Not food.' }), /Not food/],
   ]) { reply(status, body); await assert.rejects(run(), want); }
 });

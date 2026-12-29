@@ -1,6 +1,6 @@
 import './style.css';
 import { EXERCISES, BODYWEIGHT } from './exercises.js';
-import { planFor, calories, weekTarget, weekProgress, lookAhead, milestones, addDays, addMonths, daysBetween } from './plan.js';
+import { planFor, calories, proteinTarget, weekTarget, weekProgress, lookAhead, milestones, addDays, addMonths, daysBetween } from './plan.js';
 import { calorieChart, weightChart, chartDays } from './charts.js';
 import * as store from './store.js';
 import * as drive from './drive.js';
@@ -114,6 +114,9 @@ function todayScreen() {
   const meals = data.food.filter((f) => f.date === ui.date);
   const eaten = meals.reduce((n, f) => n + Number(f.kcal), 0);
   const left = cal.target - eaten;
+  const protein = proteinTarget(settings, data.weight, ui.date);
+  const proteinEaten = meals.reduce((n, f) => n + Number(f.protein || 0), 0);
+  const unknown = meals.filter((f) => !f.protein).length;
   const spinState = plan.state.spin;
   const doneCount = plan.items.filter((i) => ticks.get(`${ui.date}|${i.id}`)).length;
 
@@ -136,10 +139,13 @@ function todayScreen() {
   ${weightTargets(ui.date)}
 
   <section><h2>Food</h2>
-    <article class="card">${future ? `<p><strong class="big">${cal.target}</strong> kcal for the day</p>` : `
+    <article class="card">${future ? `<p><strong class="big">${cal.target}</strong> kcal and <strong class="big">${protein}</strong> g protein for the day</p>` : `
       <div class="row"><span><strong class="big">${Math.abs(left)}</strong> kcal ${left >= 0 ? 'left' : 'over'}</span><span class="tip">${eaten} of ${cal.target}</span></div>
       <progress max="${cal.target}" value="${Math.min(eaten, cal.target)}" aria-label="Calories eaten"></progress>
-      ${meals.map((f) => `<div class="meal"><span>${esc(f.description)}${f.grams ? ` <small>${esc(f.grams)} g</small>` : ''}</span><b>${esc(f.kcal)}</b><button data-act="delete-food" data-id="${esc(f.id)}" aria-label="Remove ${esc(f.description)}">×</button></div>`).join('')}
+      <div class="row second"><span>${proteinEaten >= protein ? '<strong class="big">✓</strong> Protein target reached' : `<strong class="big">${protein - proteinEaten}</strong> g protein to go`}</span><span class="tip">${proteinEaten} of ${protein} g</span></div>
+      <progress max="${protein}" value="${Math.min(proteinEaten, protein)}" aria-label="Protein eaten"></progress>
+      ${unknown ? `<p class="tip">${unknown} ${unknown === 1 ? 'meal has' : 'meals have'} no protein figure, so you may have had more.</p>` : ''}
+      ${meals.map((f) => `<div class="meal"><span>${esc(f.description)}${f.grams ? ` <small>${esc(f.grams)} g</small>` : ''}</span><span class="end nutrition"><b>${esc(f.kcal)} kcal</b><small class="under">${f.protein ? `${esc(f.protein)} g protein` : 'protein not known'}</small></span><button data-act="delete-food" data-id="${esc(f.id)}" aria-label="Remove ${esc(f.description)}">×</button></div>`).join('')}
       ${foodForm()}`}
     </article>
   </section>
@@ -164,8 +170,9 @@ function foodForm() {
   const d = ui.draft;
   if (d) return `<form data-form="save-food" class="estimate">
       <p><strong>${esc(d.description)}</strong></p>
-      ${d.items ? `<ul>${d.items.map((i) => `<li>${esc(i.name)}, ${esc(i.grams)} g <b>${esc(i.kcal)}</b></li>`).join('')}</ul><p class="tip">${esc(d.note)}</p>` : ''}
+      ${d.items ? `<ul>${d.items.map((i) => `<li>${esc(i.name)}, ${esc(i.grams)} g <span class="end"><b>${esc(i.kcal)} kcal</b><small class="under">${esc(i.protein)} g protein</small></span></li>`).join('')}</ul><p class="tip">${esc(d.note)}</p>` : ''}
       <label>Calories <input name="kcal" type="number" min="0" max="9999" step="1" required value="${esc(d.kcal ?? '')}"></label>
+      <label>Protein in grams${d.items ? '' : ' (optional)'} <input name="protein" type="number" min="0" max="500" step="1" value="${esc(d.protein ?? '')}"></label>
       <div class="buttons"><button class="primary">Add</button><button type="button" data-act="cancel-food">Cancel</button></div>
     </form>`;
   const hasKey = !!localStorage.getItem(KEY);
@@ -174,12 +181,12 @@ function foodForm() {
       <label>What did you eat? <input name="description" required maxlength="500" autocomplete="off" placeholder="Chicken curry with rice"></label>
       <label>Rough weight in grams (optional) <input name="grams" type="number" min="1" max="5000" inputmode="numeric" placeholder="450"></label>
       <div class="buttons">
-        ${hasKey ? `<button class="primary" value="estimate" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'Estimating…' : 'Estimate calories'}</button>` : ''}
-        <button class="${hasKey ? 'link' : 'primary'}" value="manual" ${ui.busy ? 'disabled' : ''}>Type calories myself</button>
+        ${hasKey ? `<button class="primary" value="estimate" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'Estimating…' : 'Estimate calories and protein'}</button>` : ''}
+        <button class="${hasKey ? 'link' : 'primary'}" value="manual" ${ui.busy ? 'disabled' : ''}>Type them myself</button>
       </div>
-      ${hasKey ? '' : '<p class="tip">Add your OpenRouter API key in Settings to have calories estimated for you.</p>'}
+      ${hasKey ? '' : '<p class="tip">Add your OpenRouter API key in Settings to have calories and protein estimated for you.</p>'}
     </form>
-    ${recent.length ? `<p class="tip">Eat it again:</p><div class="chips">${recent.map((f) => `<button data-act="again" data-id="${esc(f.id)}">${esc(f.description.slice(0, 40))} · ${esc(f.kcal)}</button>`).join('')}</div>` : ''}`;
+    ${recent.length ? `<p class="tip">Eat it again:</p><div class="chips">${recent.map((f) => `<button data-act="again" data-id="${esc(f.id)}">${esc(f.description.slice(0, 40))} · ${esc(f.kcal)} kcal${f.protein ? `, ${esc(f.protein)} g` : ''}</button>`).join('')}</div>` : ''}`;
 }
 
 function weighForm() {
@@ -207,6 +214,7 @@ function goalsScreen() {
     <p>${cal.reached ? 'You’ve reached your goal. Your calories are now set to hold your weight.' : now >= settings.goalDate ? 'Your goal date has passed. Set a new one in Settings.' : `This week: <strong>${kg(weekTarget(settings, data.weight, now).kg)}</strong>. Next week: <strong>${kg(weekTarget(settings, data.weight, addDays(now, 7)).kg)}</strong>. By ${short(month.date)}: <strong>${kg(month.kg)}</strong>.`}</p>
     <p>${last ? `Last weigh-in: ${kg(last.kg)} on ${short(last.date)}.` : `Starting weight: ${kg(settings.startKg)}.`}</p>
     <p>Eat about <strong>${cal.target} kcal</strong> a day. That is ${cal.deficit} below the ${cal.maintenance} or so you use.</p>
+    <p>Aim for at least <strong>${proteinTarget(settings, data.weight, now)} g of protein</strong> a day, about ${Math.round(proteinTarget(settings, data.weight, now) / 4)} g in each of four meals or snacks, to help build and keep muscle.</p>
     ${cal.onTime ? '' : '<p class="note">To keep eating enough, your calories can’t go low enough to hit that date. Give yourself longer by moving the goal date in Settings.</p>'}
     ${cal.goalRaised ? `<p class="note">${kg(settings.goalKg)} would be underweight for your height (BMI below 18.5), so the plan stops at ${kg(cal.goalKg)}.</p>` : ''}
   </article></section>
@@ -337,8 +345,8 @@ const actions = {
   },
   async 'delete-weight'(b) { await save('weight', [{ date: b.dataset.date, kg: '' }]); await refresh(); say('Weigh-in removed.'); },
   async again(b) {
-    const { description, grams, kcal, source } = data.food.find((f) => f.id === b.dataset.id);
-    await saveFood({ description, grams, kcal, source });
+    const { description, grams, kcal, protein, source } = data.food.find((f) => f.id === b.dataset.id);
+    await saveFood({ description, grams, kcal, protein, source });
     await refresh();
   },
   async drive() {
@@ -402,7 +410,7 @@ const forms = {
   },
   async 'save-food'(f) {
     const { description, grams, source } = ui.draft;
-    await saveFood({ description, grams, source, kcal: String(Math.round(Number(f.get('kcal')))) });
+    await saveFood({ description, grams, source, kcal: String(Math.round(Number(f.get('kcal')))), protein: f.get('protein') });
     ui.draft = null;
     await refresh();
   },

@@ -15,7 +15,7 @@ With Google Drive connected, the files are copied to a `Daily Plan` folder. Each
 its own files and reads the others'. The app only has access to files it created (`drive.file`).
 The Google client ID goes in `src/config.js`; it is a public identifier, not a secret.
 
-The OpenRouter API key, used for meal calorie estimates (`src/estimate.js`), is kept separately in the browser and is never in the CSV files.
+The OpenRouter API key, used for meal calorie and protein estimates (`src/estimate.js`), is kept separately in the browser and is never in the CSV files.
 
 ## Publishing
 
@@ -24,7 +24,7 @@ Pushing to `main` tests, builds and publishes to GitHub Pages (`.github/workflow
 ## Changing the plan
 
 - `src/exercises.js`: exercises, videos, plates, workouts and starting loads.
-- `src/plan.js`: days, calorie formula, and how targets go up and down.
+- `src/plan.js`: days, calorie and protein targets, and how targets go up and down.
 
 Targets are recalculated from the ticks, so changing these rules also changes current targets.
 
