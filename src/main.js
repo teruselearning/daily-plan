@@ -69,7 +69,7 @@ function driveCard() {
   if (!drive.available) return '';
   return `<section><h2>Google Drive</h2><article class="card">
     ${drive.linked() ? `<p data-sync>${esc(syncStatus())}</p><p class="tip">Syncs by itself while you’re signed in. Google ends that after about an hour, then a Sync button appears on Today.</p>`
-      : `<p>${settings ? 'Keep your phone and PC in step.' : 'Already set up on another device? Connect to load your plan.'}</p><p class="tip">Your CSV files go in a PersonalFitness folder. The app can’t see anything else in your Drive.</p>`}
+      : `<p>${settings ? 'Keep your phone and PC in step.' : 'Already set up on another device? Connect to load your plan.'}</p><p class="tip">Your CSV files go in a Daily Plan folder. The app can’t see anything else in your Drive.</p>`}
     <div class="buttons"><button class="primary" data-act="drive">${drive.linked() ? 'Sync now' : 'Connect Google Drive'}</button>${drive.linked() ? '<button data-act="drive-off">Disconnect</button>' : ''}</div>
   </article></section>`;
 }

@@ -1,6 +1,6 @@
 {
-  "name": "Personal Fitness",
-  "short_name": "Fitness",
+  "name": "Daily Plan",
+  "short_name": "Daily Plan",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#f3f5f2",

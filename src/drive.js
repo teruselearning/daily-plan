@@ -3,7 +3,7 @@ import { GOOGLE_CLIENT_ID } from './config.js';
 import { isDataFile } from './csv.js';
 
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
-const FOLDER = 'PersonalFitness';
+const FOLDER = 'Daily Plan';
 const FOLDER_TYPE = 'application/vnd.google-apps.folder';
 const API = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';

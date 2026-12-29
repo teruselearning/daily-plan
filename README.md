@@ -1,4 +1,4 @@
-# Personal Fitness
+# Daily Plan
 
 Tells you what to do each day; you tap **Done** or **Couldn't**. No server and no database.
 
@@ -11,7 +11,7 @@ Tells you what to do each day; you tap **Done** or **Couldn't**. No server and n
 CSV files in the browser's private storage, one set per device: `ticks`, `food`, `weight`, `settings`.
 Settings > Your data downloads or loads them. Rows are merged by newest `updated_at`.
 
-With Google Drive connected, the files are copied to a `PersonalFitness` folder. Each device writes
+With Google Drive connected, the files are copied to a `Daily Plan` folder. Each device writes
 its own files and reads the others'. The app only has access to files it created (`drive.file`).
 The Google client ID goes in `src/config.js`; it is a public identifier, not a secret.
 
