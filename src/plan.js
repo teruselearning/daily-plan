@@ -1,6 +1,6 @@
 // Works out what to do each day. Nothing here is stored: every target is recalculated
 // from the ticks, so changing an old tick or merging another device's file just works.
-import { EXERCISES, BODYWEIGHT, WORKOUTS, NO_BENCH } from './exercises.js';
+import { EXERCISES, BODYWEIGHT, WORKOUTS, NO_BENCH, LOADS, START_KG } from './exercises.js';
 
 const DAY = 86400000;
 const num = (d) => Date.parse(d + 'T00:00:00Z') / DAY;
@@ -53,16 +53,21 @@ export function calories(s, weights, date) {
   };
 }
 
-/** Straight-line weight milestones, about one a fortnight. */
-export function milestones(s) {
-  const goalKg = calories(s, [], s.startDate).goalKg;
-  const total = Math.max(1, daysBetween(s.startDate, s.goalDate));
-  const out = [];
-  for (let d = 14; d < total - 6; d += 14) {
-    out.push({ date: addDays(s.startDate, d), kg: s.startKg + (goalKg - s.startKg) * (d / total) });
-  }
-  out.push({ date: s.goalDate, kg: goalKg });
-  return out;
+const monday = (d) => addDays(d, -((weekday(d) + 6) % 7));
+
+/**
+ * Target weight for the Sunday ending the week that contains `date`. It runs from the last
+ * weigh-in before that week, so weighing in moves next week's target, never this week's.
+ */
+export function weekTarget(s, weights, date) {
+  const start = monday(date), end = addDays(start, 6);
+  const before = weights.filter((w) => w.date < start);
+  const from = before.filter((w) => w.date >= s.startDate).map((w) => w.date).sort().at(-1) ?? s.startDate;
+  const c = calories(s, before, from);
+  const kg = before.find((w) => w.date === from)?.kg ?? s.startKg;
+  // Follow what the calorie goal will really achieve, which can be slower than the goal date needs.
+  const perDay = c.reached ? 0 : Math.min((kg - c.goalKg) / Math.max(28, daysBetween(from, s.goalDate)), (c.maintenance - c.target) / KCAL_PER_KG + 0.002);
+  return { date: end, kg: Math.max(Math.min(kg, c.goalKg), kg - perDay * Math.max(0, daysBetween(from, end))) };
 }
 
 // ---- Bodyweight ladder ----------------------------------------------------
@@ -82,14 +87,25 @@ const initialState = () => ({
   session: 0,
   lastStrength: null,
   body: Object.fromEntries(BODYWEIGHT.map((id) => [id, { level: 1, wins: 0, need: NEED[id] }])),
-  dumbbell: {},
+  // For each kind of session: which load, and how far the reps have climbed on it.
+  loads: Object.fromEntries(Object.entries(START_KG).map(([k, kg]) => [k, { index: LOADS.findIndex((l) => l.kg === kg), step: 0 }])),
+  // Lower rep limits for exercises that were failed.
+  caps: {},
   spin: { min: 8, pains: 0, pausedUntil: null },
   stand: { min: 30, wins: 0, fails: 0 },
 });
 
-const roundTo = (kg, step) => Math.max(step, Math.round(kg / step) * step);
-const dumbbell = (st, id, s) =>
-  (st.dumbbell[id] ??= { kg: roundTo(EXERCISES[id].start, s.stepKg), reps: EXERCISES[id].range[0] });
+const workoutOf = (st) => WORKOUTS[st.session % WORKOUTS.length];
+const HEAVIEST = LOADS.length - 1;
+const MIN_REPS = 3;
+
+/** Reps for an exercise before any limit from failing it. */
+function fullReps(st, id, kind) {
+  const [lo, hi] = EXERCISES[id].range;
+  const { index, step } = st.loads[kind];
+  return Math.min(index === HEAVIEST ? hi + 10 : hi, lo + 2 * step);
+}
+const repsFor = (st, id, kind) => Math.min(fullReps(st, id, kind), st.caps[id] ?? Infinity);
 
 /** Start short, then add exercises and sets. */
 function stage(session) {
@@ -99,7 +115,7 @@ function stage(session) {
 }
 
 function workoutList(st, s) {
-  const list = WORKOUTS[st.session % WORKOUTS.length].list
+  const list = workoutOf(st).list
     .map((id) => (!s.bench && id in NO_BENCH ? NO_BENCH[id] : id))
     .filter(Boolean);
   return [...new Set(list)].slice(0, stage(st.session).count);
@@ -115,10 +131,9 @@ function itemsFor(st, s, date) {
     }
     const { sets } = stage(st.session);
     for (const id of workoutList(st, s)) {
-      const { kg, reps } = dumbbell(st, id, s);
       const ex = EXERCISES[id];
-      const each = ex.each ? ' each side' : '';
-      items.push({ id, group: 'strength', sets, reps, kg, target: `${sets} × ${reps}${each}`, load: `${kg} kg, ${ex.hold}` });
+      const reps = repsFor(st, id, workoutOf(st).load);
+      items.push({ id, group: 'strength', dumbbell: true, sets, reps, kg: LOADS[st.loads[workoutOf(st).load].index].kg, hold: ex.hold, target: `${sets} × ${reps}${ex.each ? ' each side' : ''}` });
     }
   }
   const spin = st.spin;
@@ -138,13 +153,24 @@ const apply = {
       Object.assign(b, { level: Math.max(0, b.level - 1), wins: 0, need: NEED[id] + 1 });
     }
   },
-  dumbbell(d, id, result, step) {
-    const [lo, hi] = EXERCISES[id].range;
-    if (result === 'done') {
-      if (d.reps >= hi) Object.assign(d, { kg: d.kg + step, reps: lo });
-      else d.reps = Math.min(hi, d.reps + 2);
-    } else if (d.reps > lo) d.reps = Math.max(lo, d.reps - 2);
-    else d.kg = Math.max(step, d.kg - step);
+  /** results: [{ id, reps, result }] for one session, all on the same load. */
+  dumbbells(st, results) {
+    const { load: kind } = workoutOf(st);
+    const load = st.loads[kind];
+    const failed = results.filter((r) => r.result === 'fail');
+    for (const { id, reps, result } of results) {
+      if (result === 'fail') st.caps[id] = Math.max(MIN_REPS, reps - 2);
+      else if (id in st.caps && (st.caps[id] += 2) >= fullReps(st, id, kind)) delete st.caps[id];
+    }
+    if (failed.length > results.length / 2) {
+      // Mostly too hard: go down a load as well.
+      Object.assign(load, { index: Math.max(0, load.index - 1), step: 0 });
+    } else if (!failed.length) {
+      const limited = WORKOUTS.some((w) => w.load === kind && w.list.some((id) => id in st.caps));
+      if (load.step < 3 || load.index === HEAVIEST) load.step = Math.min(8, load.step + 1);
+      // Only add weight once nothing is still recovering from a failure.
+      else if (!limited) Object.assign(load, { index: load.index + 1, step: 0 });
+    }
   },
   spin(sp, result, date) {
     if (result === 'done') sp.min = Math.min(20, sp.min + 1);
@@ -173,10 +199,11 @@ export function stateOn(s, ticks, date) {
     // After a break of 10 days, ease back in.
     if (st.lastStrength && daysBetween(st.lastStrength, d) === 10) {
       for (const b of Object.values(st.body)) Object.assign(b, { level: Math.max(0, b.level - 2), wins: 0 });
-      for (const [id, x] of Object.entries(st.dumbbell)) x.reps = EXERCISES[id].range[0];
+      for (const load of Object.values(st.loads)) load.step = 0;
     }
     if (s.spinReset === d) Object.assign(st.spin, { min: 5, pains: 0, pausedUntil: null });
     let trained = false;
+    const lifts = [];
     for (const item of itemsFor(st, s, d)) {
       const result = ticks.get(`${d}|${item.id}`);
       if (!result) continue;
@@ -185,9 +212,10 @@ export function stateOn(s, ticks, date) {
       else {
         trained = true;
         if (BODYWEIGHT.includes(item.id)) apply.body(st.body[item.id], item.id, result);
-        else apply.dumbbell(dumbbell(st, item.id, s), item.id, result, s.stepKg);
+        else lifts.push({ id: item.id, reps: item.reps, result });
       }
     }
+    if (lifts.length) apply.dumbbells(st, lifts);
     if (trained) { st.session++; st.lastStrength = d; }
   }
   if (s.spinReset === date) Object.assign(st.spin, { min: 5, pains: 0, pausedUntil: null });
@@ -202,7 +230,8 @@ export function planFor(s, ticks, date) {
   while (!STRENGTH_DAYS.includes(weekday(next))) next = addDays(next, 1);
   return {
     items, state,
-    workout: strength ? WORKOUTS[state.session % WORKOUTS.length].name : null,
+    workout: strength ? workoutOf(state).name : null,
+    load: strength ? LOADS[state.loads[workoutOf(state).load].index] : null,
     nextStrength: next,
     weighDay: weekday(date) === 0,
   };
@@ -210,9 +239,9 @@ export function planFor(s, ticks, date) {
 
 /** Share of the week's planned items ticked as done, Monday to `date`. */
 export function weekProgress(s, ticks, date) {
-  const monday = addDays(date, -((weekday(date) + 6) % 7));
+  const start = monday(date);
   const out = {};
-  for (let d = monday; d <= addDays(monday, 6); d = addDays(d, 1)) {
+  for (let d = start; d <= addDays(start, 6); d = addDays(d, 1)) {
     if (d < s.startDate) continue;
     for (const { id, group } of itemsFor(stateOn(s, ticks, d), s, d)) {
       const g = (out[group] ??= { done: 0, total: 0 });

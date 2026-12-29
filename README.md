@@ -23,7 +23,7 @@ Pushing to `main` tests, builds and publishes to GitHub Pages (`.github/workflow
 
 ## Changing the plan
 
-- `src/exercises.js`: exercises, videos, starting weights, workouts.
+- `src/exercises.js`: exercises, videos, plates, workouts and starting loads.
 - `src/plan.js`: days, calorie formula, and how targets go up and down.
 
 Targets are recalculated from the ticks, so changing these rules also changes current targets.

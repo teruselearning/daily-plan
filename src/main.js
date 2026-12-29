@@ -1,6 +1,6 @@
 import './style.css';
 import { EXERCISES, BODYWEIGHT } from './exercises.js';
-import { planFor, calories, milestones, weekProgress, lookAhead, addDays, addMonths, daysBetween } from './plan.js';
+import { planFor, calories, weekTarget, weekProgress, lookAhead, addDays, addMonths, daysBetween } from './plan.js';
 import * as store from './store.js';
 import * as drive from './drive.js';
 import { estimateMeal, MODELS } from './estimate.js';
@@ -18,7 +18,7 @@ const lastDay = () => { const month = addDays(today(), 28); return settings.goal
 const ui = { tab: 'today', date: today(), seenDay: today(), video: null, draft: null, busy: false, msg: '', sync: '' };
 let data, settings, ticks;
 
-const NUMBERS = ['startKg', 'goalKg', 'heightCm', 'age', 'activity', 'stepKg'];
+const NUMBERS = ['startKg', 'goalKg', 'heightCm', 'age', 'activity'];
 async function refresh({ background = false } = {}) {
   data = await store.load();
   const s = Object.fromEntries(data.settings.map((r) => [r.key, r.value]));
@@ -82,15 +82,27 @@ function driveCard() {
 function tickCard(item, title, sub, tip) {
   const result = ticks.get(`${ui.date}|${item.id}`);
   const ex = EXERCISES[item.id];
-  const btn = (r, label) => `<button class="tick ${r} ${result === r ? 'on' : ''}" data-act="tick" data-item="${item.id}" data-result="${r}" data-target="${esc([item.target, item.load].filter(Boolean).join(' @ '))}" aria-pressed="${result === r}">${label}</button>`;
+  const btn = (r, label) => `<button class="tick ${r} ${result === r ? 'on' : ''}" data-act="tick" data-item="${item.id}" data-result="${r}" data-target="${esc(item.dumbbell ? `${item.target} @ ${item.kg} kg plates` : item.target)}" aria-pressed="${result === r}">${label}</button>`;
   return `<article class="card ${result ? 'ticked' : ''}">
     <div class="row"><h3>${esc(title)}</h3><strong class="target">${esc(item.target)}</strong></div>
-    ${sub ? `<p class="load">${esc(sub)}</p>` : ''}
+    ${sub ? `<p class="hold">${esc(sub)}</p>` : ''}
     <p class="tip">${esc(tip)}</p>
     ${ui.video === item.id ? `<iframe title="How to do ${esc(title)}" src="https://www.youtube-nocookie.com/embed/${ex.video}?rel=0" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>` : ''}
-    <div class="buttons">${ui.date > today() ? '' : `${btn('done', 'Done')}${btn('fail', 'Couldn’t')}${item.id === 'spin' ? btn('pain', 'Knees hurt') : ''}`}
+    <div class="buttons">${ui.date > today() ? '' : `${btn('done', 'Done')}${btn('fail', 'Failed')}${item.id === 'spin' ? btn('pain', 'Knees hurt') : ''}`}
     ${ex ? `<button class="link" data-act="video" data-item="${item.id}">${ui.video === item.id ? 'Hide video' : 'Show me how'}</button>` : ''}</div>
   </article>`;
+}
+
+function loadCard({ perEnd, kg: total }) {
+  return `<article class="card load"><h3>Load both dumbbells once</h3>
+    <p>${perEnd.length ? `On each end: <strong>${perEnd.map((p) => `${p} kg`).join(' + ')}</strong>` : '<strong>No plates</strong>, just the bars'}</p>
+    <p class="tip">${perEnd.length ? `That’s ${total} kg of plates per dumbbell. ` : ''}Use this for every dumbbell exercise today.</p></article>`;
+}
+
+function weightTargets(date) {
+  const week = (label, d) => { const t = weekTarget(settings, data.weight, d); return `<div><span>${label}</span><strong class="big">${kg(t.kg)}</strong><small>by ${nice(t.date, { weekday: 'short', day: 'numeric', month: 'short' })}</small></div>`; };
+  const own = weekTarget(settings, data.weight, date).date === weekTarget(settings, data.weight, today()).date;
+  return `<section><h2>Target weight</h2><article class="card weeks">${week(own ? 'This week' : 'That week', date)}${week(own ? 'Next week' : 'Week after', addDays(date, 7))}</article></section>`;
 }
 
 function todayScreen() {
@@ -104,7 +116,7 @@ function todayScreen() {
   const spinState = plan.state.spin;
   const doneCount = plan.items.filter((i) => ticks.get(`${ui.date}|${i.id}`)).length;
 
-  const strength = by('strength').map((i) => tickCard(i, EXERCISES[i.id].name, i.load, EXERCISES[i.id].tip)).join('');
+  const strength = by('strength').map((i) => tickCard(i, EXERCISES[i.id].name, i.hold, EXERCISES[i.id].tip)).join('');
   const spin = by('spin').map((i) => tickCard(i, 'Easy spin', null, 'Light resistance, saddle high enough that your knee is only slightly bent at the bottom. Stop if it hurts.')).join('');
   const stand = by('stand').map((i) => tickCard(i, 'Stand at your desk', null, 'Total for the day. Split it into blocks of 15 to 30 minutes.')).join('');
   let spinNote = '';
@@ -118,7 +130,9 @@ function todayScreen() {
     <button data-act="day" data-n="1" aria-label="Next day" ${ui.date >= lastDay() ? 'disabled' : ''}>›</button>
   </header>
   ${ui.date === today() ? '' : '<div class="back"><button class="link" data-act="today">Back to today</button></div>'}
-  ${future ? '<p class="note">A preview, assuming you complete everything until then. Targets will change with what you tick.</p>' : ''}
+  ${future ? '<p class="note">A preview, assuming you complete everything until then. Targets will change with what you tick. The Done and Failed buttons appear on the day itself.</p>' : ''}
+
+  ${weightTargets(ui.date)}
 
   <section><h2>Food</h2>
     <article class="card">${future ? `<p><strong class="big">${cal.target}</strong> kcal for the day</p>` : `
@@ -130,7 +144,7 @@ function todayScreen() {
   </section>
 
   ${!plan.weighDay ? '' : future ? '<section><h2>Weekly weigh-in</h2><p class="note">Optional weigh-in before breakfast.</p></section>' : weighForm()}
-  ${strength ? `<section><h2>Strength <small>${esc(plan.workout)}</small></h2>${strength}</section>` : ''}
+  ${strength ? `<section><h2>Strength <small>${esc(plan.workout)}</small></h2>${loadCard(plan.load)}${strength}</section>` : ''}
   ${spin || spinNote ? `<section><h2>Cardio</h2>${spin}${spinNote}</section>` : ''}
   ${stand ? `<section><h2>Standing</h2>${stand}</section>` : ''}
   ${strength ? '' : `<p class="note">No strength training ${ui.date === today() ? 'today' : 'this day'}. Next session: ${nice(plan.nextStrength)}.</p>`}`;
@@ -169,9 +183,8 @@ function foodForm() {
 
 function weighForm() {
   const w = data.weight.find((x) => x.date === ui.date);
-  const cal = calories(settings, data.weight, ui.date);
   return `<section><h2>Weekly weigh-in</h2><article class="card"><form data-form="weight">
-    <p class="tip">Optional, once a week before breakfast. Your plan expects about ${kg(cal.expectedKg)}. Your calorie goal adjusts to what you enter.</p>
+    <p class="tip">Optional, once a week before breakfast. This week’s target is ${kg(weekTarget(settings, data.weight, ui.date).kg)}. Next week’s target and your calorie goal adjust to what you enter.</p>
     <label>Weight in kg <input name="kg" type="number" step="0.1" min="35" max="250" required value="${w ? w.kg : ''}"></label>
     <div class="buttons"><button class="primary">${w ? 'Update' : 'Save'}</button></div></form></article></section>`;
 }
@@ -182,7 +195,7 @@ function goalsScreen() {
   const last = [...data.weight].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   const week = weekProgress(settings, ticks, now);
   const st = planFor(settings, ticks, now).state;
-  const next = milestones(settings).find((m) => m.date > now);
+  const month = weekTarget(settings, data.weight, addDays(now, 28));
   const names = { strength: 'Strength exercises', spin: 'Easy spins', stand: 'Standing days' };
   const nextDay = planFor(settings, ticks, now).nextStrength;
   const upcoming = planFor(settings, lookAhead(settings, ticks, now, nextDay), nextDay);
@@ -190,7 +203,7 @@ function goalsScreen() {
   <h1>Goals</h1>
   <section><h2>Weight</h2><article class="card">
     <div class="row"><span><strong class="big">${kg(cal.goalKg)}</strong> by ${short(settings.goalDate)}</span></div>
-    <p>${cal.reached ? 'You’ve reached your goal. Your calories are now set to hold your weight.' : next ? `Next milestone: <strong>${kg(next.kg)}</strong> by ${short(next.date)}.` : 'Your goal date has passed. Set a new one in Settings.'}</p>
+    <p>${cal.reached ? 'You’ve reached your goal. Your calories are now set to hold your weight.' : now >= settings.goalDate ? 'Your goal date has passed. Set a new one in Settings.' : `This week: <strong>${kg(weekTarget(settings, data.weight, now).kg)}</strong>. Next week: <strong>${kg(weekTarget(settings, data.weight, addDays(now, 7)).kg)}</strong>. By ${short(month.date)}: <strong>${kg(month.kg)}</strong>.`}</p>
     <p>${last ? `Last weigh-in: ${kg(last.kg)} on ${short(last.date)}.` : `Starting weight: ${kg(settings.startKg)}.`}</p>
     <p>Eat about <strong>${cal.target} kcal</strong> a day. That is ${cal.deficit} below the ${cal.maintenance} or so you use.</p>
     ${cal.onTime ? '' : '<p class="note">To keep eating enough, your calories can’t go low enough to hit that date. Give yourself longer by moving the goal date in Settings.</p>'}
@@ -200,8 +213,9 @@ function goalsScreen() {
     ${Object.entries(names).filter(([g]) => week[g]).map(([g, n]) => `<div class="goal"><div class="row"><span>${n}</span><b>${week[g].done} of ${week[g].total}</b></div><progress max="${week[g].total}" value="${week[g].done}" aria-label="${n}"></progress></div>`).join('') || '<p>Nothing planned.</p>'}
   </article></section>
   <section><h2>Next session <small>${nice(planFor(settings, ticks, now).nextStrength)}</small></h2><article class="card">
-    ${upcoming.items.filter((i) => i.group === 'strength').map((i) => `<div class="meal"><span>${esc(EXERCISES[i.id].name)}${i.kg ? ` <small>${i.kg} kg</small>` : ''}</span><b>${esc(i.target)}</b></div>`).join('')}
-    <p class="tip">Targets go up when you tap Done and come down when you tap Couldn’t. Skipped days change nothing.</p>
+    <p>${esc(upcoming.workout)}. Plates on each end: <strong>${upcoming.load.perEnd.map((p) => `${p} kg`).join(' + ') || 'none'}</strong>.</p>
+    ${upcoming.items.filter((i) => i.group === 'strength').map((i) => `<div class="meal"><span>${esc(EXERCISES[i.id].name)}</span><b>${esc(i.target)}</b></div>`).join('')}
+    <p class="tip">Targets go up when you tap Done and come down when you tap Failed. Skipped days change nothing.</p>
   </article></section>
   <section><h2>Building towards</h2><article class="card">
     ${BODYWEIGHT.map((id) => { const goal = Math.ceil((st.body[id].level + 4) / 3); const reps = [1, 3, 5, 8, 10, 15, 20].find((r) => r >= Math.max(3, goal)) ?? 20; return `<div class="meal"><span>${EXERCISES[id].name}</span><b>3 × ${reps}</b></div>`; }).join('')}
@@ -211,7 +225,7 @@ function goalsScreen() {
 }
 
 function settingsScreen() {
-  const s = settings ?? { activity: 1.375, stepKg: 2, goalDate: addMonths(today(), 4) };
+  const s = settings ?? { activity: 1.375, goalDate: addMonths(today(), 4) };
   const opt = (v, label, cur) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${label}</option>`;
   const field = (name, label, attrs) => `<label>${label} <input name="${name}" type="number" required value="${esc(s[name] ?? '')}" ${attrs}></label>`;
   return `
@@ -226,7 +240,6 @@ function settingsScreen() {
     ${field('age', 'Age', 'min="18" max="100"')}
     <label>Sex (used in the calorie formula) <select name="sex" required><option value="">Choose…</option>${opt('male', 'Male', s.sex)}${opt('female', 'Female', s.sex)}</select></label>
     <label>Activity <select name="activity">${opt(1.2, 'Mostly sitting, little exercise', s.activity)}${opt(1.375, 'Desk job plus this plan', s.activity)}${opt(1.55, 'On my feet a lot plus this plan', s.activity)}</select></label>
-    <label>Smallest step on each dumbbell <select name="stepKg">${[1, 2, 2.5, 4, 5].map((n) => opt(n, `${n} kg`, s.stepKg)).join('')}</select></label>
     <label class="check"><input type="checkbox" name="bench" ${s.bench ? 'checked' : ''}> I have a weights bench</label>
     <div class="buttons"><button class="primary">${settings ? 'Save' : 'Start my plan'}</button></div>
   </form></article>

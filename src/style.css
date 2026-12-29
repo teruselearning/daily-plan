@@ -16,7 +16,11 @@ p { margin: 6px 0; }
 .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .target { font-size: 1.25rem; white-space: nowrap; }
 .big { font-size: 2rem; }
-.load { font-weight: 600; }
+.hold { font-weight: 600; }
+.card.load { border-width: 2px; border-color: var(--main); }
+.weeks { display: flex; }
+.weeks div { flex: 1; display: flex; flex-direction: column; }
+.weeks div + div { border-left: 1px solid var(--line); padding-left: 16px; }
 .tip, small { color: var(--soft); }
 .tip { font-size: .92rem; }
 .note { background: var(--warn); color: var(--warn-text); padding: 10px 12px; border-radius: 8px; }

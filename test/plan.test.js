@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planFor, stateOn, calories, ladder, milestones, addDays, addMonths, weekday, weekProgress, lookAhead } from '../src/plan.js';
-import { EXERCISES, WORKOUTS } from '../src/exercises.js';
+import { planFor, stateOn, calories, ladder, weekTarget, addDays, addMonths, weekday, weekProgress, lookAhead } from '../src/plan.js';
+import { EXERCISES, WORKOUTS, LOADS } from '../src/exercises.js';
 
-const S = { startDate: '2026-12-28', goalDate: '2027-04-28', startKg: 80, goalKg: 75, heightCm: 180, age: 30, sex: 'male', activity: 1.375, stepKg: 2, bench: false };
+const S = { startDate: '2026-12-28', goalDate: '2027-04-28', startKg: 80, goalKg: 75, heightCm: 180, age: 30, sex: 'male', activity: 1.375, bench: false };
 const find = (p, id) => p.items.find((i) => i.id === id);
 /** Tick every item from the start up to (not including) `end`. */
 function simulate(end, answer, s = S) {
@@ -38,7 +38,7 @@ test('calories: deficit capped, floor respected, and goal date flagged as missed
 test('goal weight never goes below a healthy BMI', () => {
   const c = calories({ ...S, heightCm: 205 }, [], S.startDate);
   assert.ok(c.goalRaised); assert.equal(c.goalKg, 77.8);
-  assert.equal(milestones({ ...S, heightCm: 205 }).at(-1).kg, 77.8);
+  assert.equal(weekTarget({ ...S, heightCm: 205 }, [], S.goalDate).kg, 77.8);
 });
 test('ladder rises steadily', () => {
   assert.deepEqual([0, 4, 5, 7, 8].map((l) => { const x = ladder(l); return `${x.sets}x${x.reps}`; }), ['1x1', '5x1', '3x2', '5x2', '3x3']);
@@ -58,10 +58,46 @@ test('done raises the target, fail lowers it, nothing ticked leaves it', () => {
   assert.equal(find(planFor(S, new Map(), next), 'pushup').target, '2 × 1');
   assert.equal(find(planFor(S, new Map([[`${d}|pullup`, 'done']]), next), 'pullup').target, '2 × 1');
 });
-test('dumbbell weight rises after top reps, drops after failing at the bottom', () => {
-  const kg = (r, end) => stateOn(S, simulate(end, () => r), end).dumbbell.row;
-  assert.ok(kg('done', '2027-04-28').kg > 6);
-  assert.equal(kg('fail', '2027-04-28').kg, 2);
+test('plates make eight loads, one plate of each size per end at most', () => {
+  assert.deepEqual(LOADS.map((l) => l.kg), [0, 1, 2.5, 3.5, 5, 6, 7.5, 8.5]);
+  for (const l of LOADS) assert.equal(new Set(l.perEnd).size, l.perEnd.length);
+});
+test('every session uses one load, and each exercise belongs to one kind of session', () => {
+  const t = simulate(S.goalDate, (i, d) => (d.endsWith('7') ? 'fail' : 'done'));
+  for (let d = S.startDate; d < S.goalDate; d = addDays(d, 1)) {
+    const p = planFor(S, t, d);
+    assert.ok(new Set(p.items.filter((i) => i.dumbbell).map((i) => i.kg)).size <= 1, d);
+    if (p.workout) assert.equal(p.items.find((i) => i.dumbbell).kg, p.load.kg);
+  }
+  const kinds = {};
+  for (const w of WORKOUTS) for (const id of w.list) assert.equal(kinds[id] ??= w.load, w.load, id);
+});
+test('succeeding raises reps then load; failing everything ends at the bare bars', () => {
+  const load = (r) => stateOn(S, simulate(S.goalDate, () => r), S.goalDate).loads;
+  assert.ok(load('done').medium.index > 3);
+  assert.ok(load('done').medium.index <= LOADS.length - 1);
+  for (const l of Object.values(load('fail'))) assert.equal(l.index, 0);
+});
+test('any failed exercise has a lower target the next time it comes up', () => {
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const t = new Map(), last = {};
+  let checked = 0;
+  for (let d = S.startDate; d < S.goalDate; d = addDays(d, 1)) {
+    for (const i of planFor(S, t, d).items.filter((x) => x.group === 'strength')) {
+      const was = last[i.id];
+      if (was?.result === 'fail') {
+        checked++;
+        const floor = i.dumbbell ? was.reps <= 3 : was.reps * was.sets === 1;
+        if (i.dumbbell) assert.ok(i.kg <= was.kg && (i.reps < was.reps || floor), `${d} ${i.id}`);
+        else assert.ok(i.reps < was.reps || i.sets < was.sets || floor, `${d} ${i.id}`);
+      }
+      const result = random() < 0.25 ? 'fail' : 'done';
+      t.set(`${d}|${i.id}`, result);
+      last[i.id] = { ...i, result };
+    }
+  }
+  assert.ok(checked > 30, String(checked));
 });
 test('spin stays small and stops after knee pain twice', () => {
   const all = simulate('2027-04-28', (i) => (i.id === 'spin' ? 'done' : null));
@@ -94,6 +130,16 @@ test('no bench means no bench exercises; every exercise has a video', () => {
   for (const k of t.keys()) assert.ok(!EXERCISES[k.slice(11)]?.bench, k);
   for (const w of WORKOUTS) for (const id of w.list) assert.match(EXERCISES[id].video, /^[\w-]{11}$/);
 });
+test('weekly target weights', () => {
+  const at = (d, w = []) => Math.round(weekTarget(S, w, d).kg * 100) / 100;
+  assert.equal(weekTarget(S, [], '2026-12-30').date, '2027-01-03');
+  assert.equal(at('2026-12-30'), 79.75); // 5 kg over 121 days, 6 days in
+  assert.equal(at('2027-01-06'), 79.46);
+  const sunday = [{ date: '2027-01-03', kg: 79.2 }];
+  assert.equal(at('2027-01-03', sunday), 79.75); // weighing in does not move this week's target
+  assert.ok(at('2027-01-04', sunday) < 79.2);
+  assert.equal(at('2027-06-01'), 75);
+});
 test('dates and week progress', () => {
   assert.equal(addMonths('2026-10-31', 4), '2027-02-28');
   assert.equal(weekday('2026-12-28'), 1);
@@ -105,7 +151,7 @@ test('looking ahead moves through the workouts and never changes real ticks', ()
   const t = new Map([['2026-12-28|pushup', 'fail']]);
   const names = ['2026-12-28', '2026-12-30', '2027-01-01', '2027-01-04', '2027-01-06', '2027-01-08']
     .map((d) => planFor(S, lookAhead(S, t, '2026-12-28', d), d).workout);
-  assert.deepEqual(names, [0, 1, 2, 3, 4, 0].map((i) => WORKOUTS[i].name));
+  assert.deepEqual(names, [0, 1, 2, 3, 4, 5].map((i) => WORKOUTS[i].name));
   assert.equal(find(planFor(S, lookAhead(S, t, '2026-12-28', '2026-12-30'), '2026-12-30'), 'pushup').target, '1 × 1');
   assert.equal(t.size, 1);
 });
