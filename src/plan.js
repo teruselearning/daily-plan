@@ -278,6 +278,7 @@ export function weekProgress(s, ticks, date) {
  * `date`. Without this, a future day would repeat the next workout instead of moving on.
  */
 export function lookAhead(s, ticks, today, date) {
+  if (today < s.startDate) today = s.startDate; // nothing is planned before the start
   const out = new Map(ticks);
   const st = stateOn(s, ticks, today);
   for (let d = today; d < date; d = addDays(d, 1)) {
@@ -296,6 +297,7 @@ export function lookAhead(s, ticks, today, date) {
  * everything from today is completed. date is null when it is already reached or switched off.
  */
 export function milestones(s, ticks, today) {
+  if (today < s.startDate) today = s.startDate;
   const st = stateOn(s, ticks, today);
   const list = BODYWEIGHT.map((id) => {
     const { sets, reps } = ladder(st.body[id].level);

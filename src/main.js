@@ -14,6 +14,7 @@ const short = (d) => nice(d, { day: 'numeric', month: 'short' });
 const kg = (n) => `${(Math.round(n * 10) / 10).toFixed(1)} kg`;
 const KEY = 'openrouter-key', OLD_KEY = 'anthropic-key';
 const model = () => (MODELS.find((m) => m.id === settings.model) ?? MODELS[0]).id;
+const notStarted = (d) => d < settings.startDate;
 const lastDay = () => { const month = addDays(today(), 28); return settings.goalDate > month ? settings.goalDate : month; };
 
 const ui = { tab: 'today', date: today(), seenDay: today(), video: null, draft: null, busy: false, msg: '', sync: '' };
@@ -106,7 +107,21 @@ function weightTargets(date) {
   return `<section><h2>Target weight</h2><article class="card weeks">${week(own ? 'This week' : 'That week', date)}${week(own ? 'Next week' : 'Week after', addDays(date, 7))}</article></section>`;
 }
 
+function waitingScreen() {
+  const start = settings.startDate, first = [start, today()].sort()[0];
+  return `${syncBar()}
+  <header class="day">
+    <button data-act="day" data-n="-1" aria-label="Previous day" ${ui.date <= first ? 'disabled' : ''}>‹</button>
+    <div><h1>${ui.date === today() ? 'Today' : ui.date === addDays(today(), 1) ? 'Tomorrow' : nice(ui.date, { weekday: 'long' })}</h1><p>${nice(ui.date)}</p></div>
+    <button data-act="day" data-n="1" aria-label="Next day">›</button>
+  </header>
+  ${ui.date === today() ? '' : '<div class="back"><button class="link" data-act="today">Back to today</button></div>'}
+  <section><article class="card"><h3>Your plan starts on ${nice(start)}</h3><p>Nothing to do until then.</p>
+    <div class="buttons"><button class="primary" data-act="first-day">See your first day</button></div></article></section>`;
+}
+
 function todayScreen() {
+  if (notStarted(ui.date)) return waitingScreen();
   const future = ui.date > today();
   const plan = planFor(settings, future ? lookAhead(settings, ticks, today(), ui.date) : ticks, ui.date);
   const by = (g) => plan.items.filter((i) => i.group === g);
@@ -129,7 +144,7 @@ function todayScreen() {
 
   return `${syncBar()}
   <header class="day">
-    <button data-act="day" data-n="-1" aria-label="Previous day" ${ui.date <= settings.startDate ? 'disabled' : ''}>‹</button>
+    <button data-act="day" data-n="-1" aria-label="Previous day" ${ui.date <= [settings.startDate, today()].sort()[0] ? 'disabled' : ''}>‹</button>
     <div><h1>${ui.date === today() ? 'Today' : ui.date === addDays(today(), 1) ? 'Tomorrow' : nice(ui.date, { weekday: 'long' })}</h1><p>${nice(ui.date)}${plan.items.length && !future ? ` · ${doneCount} of ${plan.items.length} ticked` : ''}</p></div>
     <button data-act="day" data-n="1" aria-label="Next day" ${ui.date >= lastDay() ? 'disabled' : ''}>›</button>
   </header>
@@ -201,14 +216,15 @@ function weighForm() {
 function goalsScreen() {
   const now = today();
   const cal = calories(settings, data.weight, now);
-  const last = [...data.weight].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
+  const last = data.weight.filter((w) => w.date >= settings.startDate).sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   const week = weekProgress(settings, ticks, now);
   const month = weekTarget(settings, data.weight, addDays(now, 28));
   const names = { strength: 'Strength exercises', spin: 'Easy spins', stand: 'Standing days' };
-  const nextDay = planFor(settings, ticks, now).nextStrength;
+  const nextDay = planFor(settings, ticks, notStarted(now) ? addDays(settings.startDate, -1) : now).nextStrength;
   const upcoming = planFor(settings, lookAhead(settings, ticks, now, nextDay), nextDay);
   return `
   <h1>Goals</h1>
+  ${notStarted(now) ? `<p class="note">Your plan starts on ${nice(settings.startDate)}.</p>` : ''}
   <section><h2>Weight</h2><article class="card">
     <div class="row"><span><strong class="big">${kg(cal.goalKg)}</strong> by ${short(settings.goalDate)}</span></div>
     <p>${cal.reached ? 'You’ve reached your goal. Your calories are now set to hold your weight.' : now >= settings.goalDate ? 'Your goal date has passed. Set a new one in Settings.' : `This week: <strong>${kg(weekTarget(settings, data.weight, now).kg)}</strong>. Next week: <strong>${kg(weekTarget(settings, data.weight, addDays(now, 7)).kg)}</strong>. By ${short(month.date)}: <strong>${kg(month.kg)}</strong>.`}</p>
@@ -223,14 +239,14 @@ function goalsScreen() {
   <section><h2>This week</h2><article class="card">
     ${Object.entries(names).filter(([g]) => week[g]).map(([g, n]) => `<div class="goal"><div class="row"><span>${n}</span><b>${week[g].done} of ${week[g].total}</b></div><progress max="${week[g].total}" value="${week[g].done}" aria-label="${n}"></progress></div>`).join('') || '<p>Nothing planned.</p>'}
   </article></section>
-  <section><h2>Next session <small>${nice(planFor(settings, ticks, now).nextStrength)}</small></h2><article class="card">
+  <section><h2>Next session <small>${nice(nextDay)}</small></h2><article class="card">
     <p>${esc(upcoming.workout)}. Plates on each end: <strong>${upcoming.load.perEnd.map((p) => `${p} kg`).join(' + ') || 'none'}</strong>.</p>
     ${upcoming.items.filter((i) => i.group === 'strength').map((i) => `<div class="meal"><span>${esc(EXERCISES[i.id].name)}</span><b>${esc(i.target)}</b></div>`).join('')}
     <p class="tip">Targets go up when you tap Done and come down when you tap Failed. Skipped days change nothing.</p>
   </article></section>
   <section><h2>Next milestones</h2><article class="card">
     ${milestones(settings, ticks, now).map((m) => `<div class="meal"><span>${m.id === 'spin' ? 'Easy spin' : m.id === 'stand' ? 'Standing' : EXERCISES[m.id].name}<small class="under">${m.off ? 'Switched off because of knee pain' : `Now ${m.now}`}</small></span>${m.off ? '' : m.next ? `<span class="end"><b>${m.next}</b><small class="under">${m.date ? `about ${short(m.date)}` : 'more than a year away'}</small></span>` : '<b>Top target reached</b>'}</div>`).join('')}
-    <p class="tip">Expected dates assume you complete everything from today. They move back when you fail or skip something.</p>
+    <p class="tip">Expected dates assume you complete everything from ${notStarted(now) ? 'your start date' : 'today'}. They move back when you fail or skip something.</p>
   </article></section>`;
 }
 
@@ -263,17 +279,17 @@ function weightSection() {
     ${weightChart(points, plan, chartWidth(), short, kg)}
     <p class="legend"><span class="key trend"></span>Your weight <span class="key plan"></span>Plan</p>
     ${readings.length ? `<details><summary>Show or remove weigh-ins</summary>${[...readings].reverse().map((w) => `<div class="meal"><span>${short(w.date)}</span><b>${kg(w.kg)}</b><button data-act="delete-weight" data-date="${esc(w.date)}" aria-label="Remove weigh-in from ${short(w.date)}">×</button></div>`).join('')}</details>` : ''}
-    <form data-form="weight" class="weigh">
+    ${notStarted(today()) ? '' : `<form data-form="weight" class="weigh">
       <label>Weight in kg <input name="kg" type="number" step="0.1" min="35" max="250" inputmode="decimal" required></label>
       <label>Date <input name="date" type="date" required value="${today()}" min="${esc(settings.startDate)}" max="${today()}"></label>
       <button class="primary">Add weigh-in</button>
-    </form>
+    </form>`}
     <p class="tip">Once a week is enough, ideally Sunday before breakfast.</p>
   </article></section>`;
 }
 
 function settingsScreen() {
-  const s = settings ?? { activity: 1.375, goalDate: addMonths(today(), 4) };
+  const s = settings ?? { activity: 1.375, startDate: today(), goalDate: addMonths(today(), 4) };
   const opt = (v, label, cur) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${label}</option>`;
   const field = (name, label, attrs) => `<label>${label} <input name="${name}" type="number" required value="${esc(s[name] ?? '')}" ${attrs}></label>`;
   return `
@@ -283,7 +299,9 @@ function settingsScreen() {
   <article class="card"><form data-form="settings">
     ${field('startKg', settings ? 'Starting weight (kg)' : 'Weight now (kg)', 'step="0.1" min="35" max="250"')}
     ${field('goalKg', 'Goal weight (kg)', 'step="0.1" min="35" max="250"')}
-    <label>Goal date <input name="goalDate" type="date" required value="${esc(s.goalDate)}" min="${addDays(settings?.startDate ?? today(), 28)}"></label>
+    <label>Start date <input name="startDate" type="date" required value="${esc(s.startDate)}" data-was="${esc(s.startDate)}"></label>
+    <label>Goal date <input name="goalDate" type="date" required value="${esc(s.goalDate)}"></label>
+    <p class="tip">Changing the start date moves the goal date by the same number of days. Anything ticked, eaten or weighed before the start date stays in your files but doesn’t count.</p>
     ${field('heightCm', 'Height (cm)', 'min="120" max="230"')}
     ${field('age', 'Age', 'min="18" max="100"')}
     <label>Sex (used in the calorie formula) <select name="sex" required><option value="">Choose…</option>${opt('male', 'Male', s.sex)}${opt('female', 'Female', s.sex)}</select></label>
@@ -329,6 +347,7 @@ const saveFood = (f) => save('food', [{ id: crypto.randomUUID(), date: ui.date, 
 const actions = {
   tab: (b) => { ui.tab = b.dataset.tab; ui.video = null; render(); scrollTo(0, 0); },
   day: (b) => { ui.date = addDays(ui.date, Number(b.dataset.n)); ui.video = null; ui.draft = null; render(); },
+  'first-day': () => { ui.date = settings.startDate; render(); scrollTo(0, 0); },
   today: () => { ui.date = today(); ui.video = null; ui.draft = null; render(); },
   video: (b) => { ui.video = ui.video === b.dataset.item ? null : b.dataset.item; render(); },
   async tick(b) {
@@ -374,11 +393,12 @@ const forms = {
     const v = Object.fromEntries(f);
     v.bench = f.has('bench') ? 'yes' : 'no';
     if (Number(v.goalKg) > Number(v.startKg)) return say('This plan is for losing weight, so the goal must be below your starting weight.');
-    if (!settings) v.startDate = today();
+    if (daysBetween(v.startDate, v.goalDate) < 28) return say('The goal date must be at least four weeks after the start date.');
     await save('settings', Object.entries(v).map(([key, value]) => ({ key, value })));
     navigator.storage.persist?.();
     const first = !settings;
-    if (first) { ui.tab = 'today'; ui.date = today(); }
+    if (first) ui.tab = 'today';
+    ui.date = today();
     await refresh();
     if (!first) say('Saved.');
   },
@@ -444,6 +464,11 @@ app.addEventListener('submit', (e) => {
   guard(() => forms[e.target.dataset.form](new FormData(e.target), e.submitter?.value));
 });
 app.addEventListener('change', (e) => {
+  if (e.target.name === 'startDate' && e.target.value) {
+    const goal = e.target.form.elements.goalDate;
+    if (goal.value) goal.value = addDays(goal.value, daysBetween(e.target.dataset.was, e.target.value));
+    e.target.dataset.was = e.target.value;
+  }
   if (e.target.dataset.act === 'import') guard(async () => { await store.importFiles([...e.target.files]); await refresh(); syncSoon(); say('Files loaded.'); });
 });
 // Move to the new day when the app is reopened after midnight.

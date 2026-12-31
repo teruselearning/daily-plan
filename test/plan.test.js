@@ -193,3 +193,18 @@ test('protein target follows the latest weight', () => {
   assert.equal(proteinTarget(S, w, '2027-01-31'), 145);
   assert.equal(proteinTarget(S, w, '2027-02-01'), 135);
 });
+test('before the start date nothing is planned or assumed done', () => {
+  const late = { ...S, startDate: '2027-01-02', goalDate: '2027-05-01' }; // a Saturday
+  const early = '2026-12-31';
+  for (const d of ['2027-01-02', '2027-01-04', '2027-01-20']) {
+    assert.deepEqual(planFor(late, lookAhead(late, new Map(), early, d), d), planFor(late, lookAhead(late, new Map(), late.startDate, d), d));
+  }
+  assert.ok([...lookAhead(late, new Map(), early, '2027-01-20').keys()].every((k) => k >= '2027-01-02'));
+  assert.deepEqual(milestones(late, new Map(), early), milestones(late, new Map(), late.startDate));
+  // Ticks from before a moved start date don't count.
+  const old = new Map([['2026-12-30|pushup', 'done'], ['2026-12-29|spin', 'done']]);
+  assert.deepEqual(stateOn(late, old, '2027-01-04'), stateOn(late, new Map(), '2027-01-04'));
+  assert.equal(find(planFor(late, new Map(), '2027-01-02'), 'spin').target, '8 minutes');
+  assert.equal(planFor(late, new Map(), '2027-01-02').nextStrength, '2027-01-04');
+  assert.equal(calories(late, [], early).target, calories(late, [], late.startDate).target);
+});
